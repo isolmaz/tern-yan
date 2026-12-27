@@ -1,0 +1,301 @@
+.oc-foot {
+	position: relative;
+	flex: none;
+	height: 52px;
+	margin-top: var(--oc-notice, 0px);
+	box-shadow: inset 0 1px 0 var(--l1);
+}
+
+/* Tern's own picture (28px, centered at 26px) sits inside this ring; its files, sessions, + and settings buttons fill the room
+   between the profile button and the bell. */
+.oc-me {
+	position: absolute;
+	left: 9px;
+	top: 9px;
+	width: 34px;
+	height: 34px;
+	z-index: 1;
+	pointer-events: none;
+}
+
+/* Reaches under the ring, so the picture and the name are one button. */
+.oc-who {
+	position: absolute;
+	left: 4px;
+	top: 4px;
+	display: flex;
+	align-items: center;
+	gap: 7px;
+	width: calc(100% - 176px);
+	height: 44px;
+	padding: 0 8px 0 52px;
+	border-radius: 12px;
+	transition: background 0.1s;
+}
+
+.oc-who:hover,
+.oc-who.oc-open {
+	background: var(--fill-2);
+}
+
+.oc-who-nm {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-weight: 500;
+}
+
+.oc-who-pc {
+	flex: none;
+	font-size: 12px;
+	font-variant-numeric: tabular-nums;
+	color: var(--oc-4);
+}
+
+.oc-who-pc.oc-hi {
+	color: var(--bad-ink);
+}
+
+.oc-who > .oc-ico {
+	width: 13px;
+	height: 13px;
+	color: var(--oc-4);
+}
+
+@container oc (max-width: 320px) {
+	.oc-who-pc {
+		display: none;
+	}
+}
+
+@container oc (max-width: 300px) {
+	.oc-who {
+		width: calc(100% - 148px);
+	}
+}
+
+@container oc (max-width: 276px) {
+	.oc-who {
+		padding: 0 4px 0 52px;
+	}
+
+	.oc-who > .oc-ico {
+		display: none;
+	}
+}
+
+@container oc (max-width: 250px) {
+	.oc-who {
+		width: calc(100% - 122px);
+	}
+}
+
+.oc-tip {
+	padding: 8px 11px;
+	border-radius: 10px;
+	background: var(--oc-pop);
+	box-shadow: var(--pop-shadow);
+	font-size: 12.5px;
+	line-height: 18px;
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+	color: var(--oc-3);
+}
+
+.oc-tip > span {
+	display: block;
+}
+
+.oc-tip > span:first-child {
+	font-weight: 500;
+	color: var(--oc-1);
+}
+
+.oc-bell {
+	position: absolute;
+	right: 8px;
+	top: 10px;
+	width: 32px;
+	height: 32px;
+	border-radius: 8px;
+}
+
+@container oc (max-width: 300px) {
+	.oc-bell {
+		width: 28px;
+	}
+}
+
+.oc-bell > .oc-ico {
+	width: 16px;
+	height: 16px;
+}
+
+.oc-bell.oc-on {
+	background: var(--oc-sel);
+	color: var(--oc-1);
+}
+
+.oc-badge {
+	position: absolute;
+	top: 3px;
+	right: 2px;
+	min-width: 14px;
+	height: 14px;
+	padding: 0 3px;
+	border-radius: 7px;
+	background: var(--oc-ask);
+	box-shadow: 0 0 0 2px var(--bg-2);
+	font-size: 10px;
+	font-weight: 650;
+	line-height: 14px;
+	text-align: center;
+	color: var(--oc-ask-ink);
+}
+
+.oc-bell.oc-rung > .oc-ico {
+	transform-origin: 50% 10%;
+	animation: oc-bell-ring 0.9s ease-in-out both;
+}
+
+.oc-bell.oc-rung > .oc-badge {
+	animation: oc-badge-pop 0.5s cubic-bezier(0.2, 1.7, 0.4, 1) 0.12s both;
+}
+
+@keyframes oc-bell-ring {
+	0%,
+	100% {
+		transform: none;
+	}
+	12% {
+		transform: rotate(18deg);
+	}
+	28% {
+		transform: rotate(-15deg);
+	}
+	44% {
+		transform: rotate(11deg);
+	}
+	60% {
+		transform: rotate(-7deg);
+	}
+	78% {
+		transform: rotate(4deg);
+	}
+}
+
+@keyframes oc-badge-pop {
+	from {
+		transform: scale(0);
+	}
+	to {
+		transform: none;
+	}
+}
+
+.oc-need {
+	position: relative;
+	display: block;
+	flex: none;
+	width: calc(100% - 20px);
+	margin: 4px 10px 10px;
+	padding: 11px 12px 10px;
+	overflow: hidden;
+	border-radius: var(--r-card);
+	background: var(--fill-4);
+	box-shadow: 0 8px 28px color-mix(in srgb, var(--oc-ask) 12%, transparent);
+	transition: transform 0.2s var(--out);
+}
+
+.oc-need:active {
+	transform: scale(0.985);
+}
+
+/* Above the light layers `fx.card` puts first in the card. */
+.oc-need-a,
+.oc-need-q,
+.oc-need-m {
+	position: relative;
+}
+
+.oc-need-a {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	font-weight: 550;
+}
+
+.oc-need-t {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.oc-need-q {
+	display: -webkit-box;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 2;
+	margin: 5px 0 7px;
+	overflow: hidden;
+	font-size: 13px;
+	line-height: 1.4;
+	color: var(--oc-2);
+}
+
+.oc-w {
+	display: inline-block;
+	white-space: pre;
+}
+
+.oc-need-m {
+	display: flex;
+	justify-content: space-between;
+	gap: 10px;
+	font-size: 11.5px;
+	color: var(--oc-4);
+}
+
+.oc-need-p {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.oc-need-go {
+	display: flex;
+	flex: none;
+	gap: 4px;
+	font-weight: 500;
+	color: var(--warn-ink);
+}
+
+.oc-need-go::after {
+	content: '→';
+	transition: transform 0.22s var(--out);
+}
+
+.oc-need:hover .oc-need-go::after {
+	transform: translateX(3px);
+}
+
+/* Out of the flow, in the place it had: right above the foot. */
+.oc-need.oc-leaving {
+	position: absolute;
+	z-index: 4;
+	left: 0;
+	bottom: calc(52px + var(--oc-notice, 0px));
+	pointer-events: none;
+	animation: oc-need-out 0.26s ease-in forwards;
+}
+
+@keyframes oc-need-out {
+	to {
+		opacity: 0;
+		transform: translateY(10px) scale(0.94);
+		filter: blur(6px);
+	}
+}

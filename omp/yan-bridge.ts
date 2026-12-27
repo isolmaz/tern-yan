@@ -1,0 +1,346 @@
+// yan-bridge: managed by the Yan plugin for Tern; its installer replaces this file.
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
+import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
+
+const POLL_MS = 1_000;
+const HEARTBEAT_MS = 30_000;
+const TEXT_MAX = 200;
+const MASK_MAX = 2000;
+const LABEL_MAX = 60;
+
+/** Emails and account ids that providers quote in their error messages. */
+const PRIVATE =
+  /[^\s@"'<>()]+@[^\s@"'<>()]+\.[a-z]{2,}|\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b|\b(?:org|acct|user)[-_](?=[\w-]*\d)[\w-]{8,}/gi;
+
+/**
+ * Keys and passwords: the value of an Authorization or Cookie header, after `Bearer`, after a name such as `…KEY=`,
+ * `"password":` or `--token`, in a URL or `-u name:…`, after the one-letter password flag of tools that have one, and keys known
+ * by their prefix. Outside a header "Basic" is mostly a word, so there the value needs a digit or `=`. A colon after a
+ * plain "key" or "token" is mostly a sentence, so that needs a quote or a hyphenated name.
+ */
+const SECRET = new RegExp(
+  [
+    /(?<=\b(?:Authorization|Cookie)["']?\s*:\s*["']?(?:(?:Bearer|Basic|Digest|token)\s+)?)(?!(?:Bearer|Basic|Digest|token)\s)[^\s"'][^"']*/,
+    /(?<=\b(?:Bearer|Basic)\s+)(?=[\w.+/~-]*[\d=])[\w.+/=~-]{8,}/,
+    /(?<=(?:NAME)\\?["']?\s*=\s*\\?|(?:NAME)\\?["']\s*:\s*\\?|(?:-(?:key|token)|secret|passw(?:or)?d|passphrase)\s*:\s*|\s--?[\w-]*(?:NAME|\bpass|\bpwd)\s+)VALUE/,
+    /(?<=:\/\/[^\s:/@]*:)[^\s/@]+(?=@)/,
+    /(?<=\s(?:-u|--user|--proxy-user)[\s=]*["']?[^\s:"']+:)[^\s"']+/,
+    /(?<=\b(?:mysql\w*|mariadb[\w-]*|mongo\w*|sshpass|(?:docker|podman|helm|az)\s+login)\b[^|;&]*\s-p\s*|\bredis-cli\b[^|;&]*\s-a\s*)VALUE/,
+    /\b(?:sk|pk|rk|gh[opsu]|github_pat|glpat|xox[a-z]|hf|npm)[-_](?=[\w-]*\d)[\w-]{8,}/,
+    /\b(?:AKIA[0-9A-Z]{16}|AIza[\w-]{30,}|eyJ[\w-]{10,}(?:\.[\w-]*)*)/,
+  ]
+    .map(part => part.source)
+    .join("|")
+    .replaceAll("NAME", "key|token|secret|passw(?:or)?d|passphrase|[_-](?:pass|pwd)")
+    .replaceAll("VALUE", `(?:"[^"]*"?|'[^']*'?|[^\\s"';&|\\\\][^\\s"';&|]*)`),
+  "gi",
+);
+
+const ENTITIES: Record<string, string> = {
+  amp: "&",
+  lt: "<",
+  gt: ">",
+  quot: '"',
+  apos: "'",
+  nbsp: " ",
+  ndash: "–",
+  mdash: "—",
+  hellip: "…",
+  lsquo: "‘",
+  rsquo: "’",
+  ldquo: "“",
+  rdquo: "”",
+};
+
+/** The payload of omp's `task:subagent:lifecycle` channel, as far as it is read here. */
+interface SubagentRun {
+  id: string;
+  status: "started" | "completed" | "failed" | "aborted";
+  parentToolCallId?: string;
+  detached?: boolean;
+}
+
+function bridgeDir(): string {
+  return (
+    process.env.YAN_BRIDGE_DIR || join(process.env.YAN_OMP_HOME || join(homedir(), ".omp"), "yan")
+  );
+}
+
+/** One line of at most `max` characters. */
+function cut(text: string, max: number): string {
+  const line = text.replace(/[\s\p{Cc}]+/gu, " ").trim();
+  if (line.length <= max) return line;
+  // The cut must not leave half of a surrogate pair behind.
+  return `${line.slice(0, max - 1).replace(/[\uD800-\uDBFF]$/, "")}…`;
+}
+
+/** The first words of a text. Masking looks back from every match, so its time grows with the square of the length. */
+function start(text: string): string {
+  const line = cut(text, MASK_MAX);
+  // Half a key may no longer look like one.
+  return line.length >= MASK_MAX - 1 && line.endsWith("…") ? line.replace(/ \S*$/, "") : line;
+}
+
+/** One line for the sidebar, without secrets and at most `max` characters long. */
+function oneLine(text: string, max: number): string {
+  return cut(start(text).replace(SECRET, "…"), max);
+}
+
+function plainText(html: string): string {
+  const text = html
+    .replace(/<\/?(?:a|b|code|em|i|kbd|mark|s|small|span|strong|sub|sup|u)\b[^>]*>/gi, "")
+    .replace(/<\/?[a-z][^>]*>/gi, " ")
+    .replace(/&(?:#x([0-9a-f]+)|#(\d+)|(\w+));/gi, (entity, hex, decimal, name) => {
+      if (name) return Object.hasOwn(ENTITIES, name) ? ENTITIES[name] : entity;
+      const code = hex ? Number.parseInt(hex, 16) : Number(decimal);
+      return code <= 0x10ffff ? String.fromCodePoint(code) : entity;
+    });
+  return oneLine(text, TEXT_MAX);
+}
+
+/** The question an `ask` form puts first: its legend, else its first paragraph, else all of its text. */
+function questionText(args: unknown): string {
+  const html = String((args as { html?: unknown } | undefined)?.html ?? "").replace(
+    /<!--[\s\S]*?-->|<(script|style)\b[\s\S]*?<\/\1>/gi,
+    "",
+  );
+  const legend = /<legend\b[^>]*>([\s\S]*?)<\/legend>/i.exec(html)?.[1] ?? "";
+  // HTML allows a paragraph without its end tag: the next block closes it.
+  const paragraph =
+    /<p\b[^>]*>([\s\S]*?)(?=<\/?(?:p|div|fieldset|form|h[1-6]|input|label|ol|pre|select|table|textarea|ul)\b|$)/i.exec(
+      html,
+    )?.[1] ?? "";
+  return plainText(legend) || plainText(paragraph) || plainText(html) || "Waiting for input";
+}
+
+async function replaceFile(path: string, text: string): Promise<void> {
+  const temp = `${path}.${process.pid}.tmp`;
+  await mkdir(dirname(path), { recursive: true });
+  await writeFile(temp, text);
+  await rename(temp, path);
+}
+
+export default function yanBridge(pi: ExtensionAPI): void {
+  const dir = bridgeDir();
+  const livePath = (session: string) => join(dir, "live", `${session}.json`);
+
+  /** Set only while this instance serves an interactive top-level session. */
+  let omp: ExtensionContext | undefined;
+  let stopWatching: (() => void) | undefined;
+
+  let id: string | undefined;
+  let running = false;
+  let err: string | undefined;
+  let done: string | undefined;
+  let review: { id: string; title: string } | undefined;
+  /** Running tool calls in batch order; an `ask` call carries its question. */
+  const tools = new Map<string, string | undefined>();
+  /** Subagents a tool call waits for, by agent id, with that call's id. */
+  const inline = new Map<string, string>();
+
+  let written: string | undefined;
+  let writtenAt = 0;
+  let renaming = false;
+  let queue: Promise<void> = Promise.resolve();
+
+  /** Runs file work in order; a failed write is due again at the next poll. */
+  function enqueue(work: () => Promise<void>): void {
+    queue = queue.then(work).catch(() => {
+      written = undefined;
+    });
+  }
+
+  function reset(): void {
+    running = false;
+    err = done = review = undefined;
+    tools.clear();
+    inline.clear();
+  }
+
+  function retire(): void {
+    if (!id) return;
+    const path = livePath(id);
+    id = undefined;
+    enqueue(() => rm(path, { force: true }));
+  }
+
+  function openQuestion(ctx: ExtensionContext): string | undefined {
+    // `ask` opens its form once every earlier call of its batch has ended.
+    const [ask] = tools.values();
+    if (ask !== undefined) return ask;
+    // Polled: handlers for `tool_approval_*`, `tool_call` or `tool_result` turn off omp's early task launches.
+    const [approval] = ctx.getPendingToolApprovals();
+    if (approval) return oneLine(approval.prompt.compact.replace(/\n+/g, " · "), TEXT_MAX);
+    return review?.title;
+  }
+
+  function report(ctx: ExtensionContext): void {
+    const file = ctx.sessionManager.getSessionFile();
+    if (!id || !file) return;
+
+    let subs = 0;
+    const bg: { id: string; label: string }[] = [];
+    for (const job of ctx.getAsyncJobSnapshot()?.running ?? []) {
+      if (job.type === "task") subs += 1;
+      else if (job.type === "bash") bg.push({ id: job.id, label: oneLine(job.command ?? job.label, LABEL_MAX) });
+    }
+    for (const call of inline.values()) if (tools.has(call)) subs += 1;
+
+    const ask = openQuestion(ctx);
+    const state = {
+      v: 1,
+      id,
+      file,
+      pid: process.pid,
+      turn: ask !== undefined ? "waiting" : running || subs > 0 ? "working" : "idle",
+      ask,
+      subs,
+      bg,
+      err,
+      done,
+      title: cut(pi.getSessionName() ?? "", TEXT_MAX) || undefined,
+    };
+    const text = JSON.stringify(state);
+    const now = Date.now();
+    if (text === written && now - writtenAt < HEARTBEAT_MS) return;
+    written = text;
+    writtenAt = now;
+    const path = livePath(id);
+    enqueue(() => replaceFile(path, JSON.stringify({ ...state, at: now })));
+  }
+
+  /** Takes over what an event changed and reports it. A failure here must never reach omp. */
+  function update(change?: () => void): void {
+    if (!omp) return;
+    try {
+      const session = omp.sessionManager.getSessionId();
+      // The id comes from the chat file and names files here, so a chat whose id holds a path is not reported.
+      const current = /^[\w-]+$/.test(session) ? session : undefined;
+      if (current !== id) {
+        retire();
+        reset();
+        id = current;
+      }
+      change?.();
+      report(omp);
+    } catch {}
+  }
+
+  async function applyRename(): Promise<void> {
+    if (!id || renaming) return;
+    renaming = true;
+    const target = id;
+    const path = join(dir, "cmd", `${target}.json`);
+    try {
+      const text = await readFile(path, "utf8");
+      const title: unknown = JSON.parse(text).rename;
+      if (id !== target) return;
+      if (typeof title === "string" && title.trim()) await pi.setSessionName(title);
+      // A newer command may have replaced the applied one meanwhile.
+      if ((await readFile(path, "utf8")) === text) await rm(path);
+      update();
+    } catch {
+      // No command, or one that cannot be read yet: the next poll looks again.
+    } finally {
+      renaming = false;
+    }
+  }
+
+  function poll(): void {
+    update();
+    void applyRename();
+  }
+
+  pi.on("session_start", (_event, ctx) => {
+    if (ctx.mode !== "tui" || ctx.agent.kind !== "main") return;
+    if (!omp) {
+      omp = ctx;
+      const timer = ctx.setInterval(poll, POLL_MS);
+      const unsubscribe = pi.events.on("task:subagent:lifecycle", data => {
+        const run = data as SubagentRun;
+        update(() => {
+          if (run.status !== "started") inline.delete(run.id);
+          // Detached runs are listed as jobs.
+          else if (!run.detached && run.parentToolCallId) inline.set(run.id, run.parentToolCallId);
+        });
+      });
+      stopWatching = () => {
+        ctx.clearTimer(timer);
+        unsubscribe();
+      };
+    }
+    update(() => {
+      running = !ctx.isIdle();
+    });
+    void applyRename();
+  });
+
+  pi.on("session_switch", () => {
+    update(reset);
+    void applyRename();
+  });
+  pi.on("session_branch", () => {
+    update(reset);
+    void applyRename();
+  });
+
+  pi.on("session_shutdown", () => {
+    if (!omp) return;
+    stopWatching?.();
+    omp = undefined;
+    retire();
+    reset();
+    return queue;
+  });
+
+  pi.on("agent_start", () =>
+    update(() => {
+      running = true;
+      err = done = undefined;
+      tools.clear();
+      inline.clear();
+    }),
+  );
+
+  pi.on("agent_end", event => {
+    // omp goes on by itself (a retry, a compaction); a wait for background work does count as an end.
+    if (event.willContinue && !event.awaitingAsyncWork) return;
+    update(() => {
+      running = false;
+      err = done = undefined;
+      tools.clear();
+      const last = event.messages.findLast(message => message.role === "assistant");
+      if (!last || last.stopReason === "aborted") return;
+      if (last.stopReason === "error") {
+        err = oneLine(start(last.errorMessage ?? "").replace(PRIVATE, "…"), TEXT_MAX) || "Error";
+        return;
+      }
+      const answer = last.content.map(block => (block.type === "text" ? block.text : "")).join("\n");
+      done = oneLine(/\S.*/.exec(answer)?.[0] ?? "", TEXT_MAX) || undefined;
+    });
+  });
+
+  pi.on("tool_execution_start", event =>
+    update(() => {
+      tools.set(event.toolCallId, event.toolName === "ask" ? questionText(event.args) : undefined);
+    }),
+  );
+  pi.on("tool_execution_end", event =>
+    update(() => {
+      tools.delete(event.toolCallId);
+    }),
+  );
+
+  pi.on("plan_review_requested", event =>
+    update(() => {
+      review = { id: event.reviewId, title: oneLine(`Plan review: ${event.title}`, TEXT_MAX) };
+    }),
+  );
+  pi.on("plan_review_resolved", event =>
+    update(() => {
+      if (review?.id === event.reviewId) review = undefined;
+    }),
+  );
+}

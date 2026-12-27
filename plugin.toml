@@ -1,0 +1,29 @@
+schema = 1
+id = "yan"
+name = "Yan"
+version = "0.1.0"
+description = "omp chats by project in Tern's side column: live status, pins, limits and effects."
+window = "window.luau"
+styles = ["styles/chrome.css"]
+
+[l10n.tr]
+name = "Yan"
+description = "omp sohbetleri Tern'in yan sütununda, projelere göre: canlı durum, sabitler, limitler ve efektler."
+
+[ui.sidebar]
+entry = "ui/main.luau"
+modules = [
+	"ui/list.luau",
+	"ui/card.luau",
+	"ui/foot.luau",
+	"ui/menu.luau",
+	"ui/settings.luau",
+	"ui/dialog.luau",
+	"ui/fx.luau",
+	"ui/art.luau",
+	"ui/icons.luau",
+	"ui/text_shell.luau",
+	"ui/text_list.luau",
+	"ui/text_menu.luau",
+]
+styles = ["styles/base.css", "styles/list.css", "styles/foot.css", "styles/menu.css", "styles/fx.css"]

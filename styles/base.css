@@ -1,0 +1,180 @@
+:scope {
+	--oc-1: var(--t1);
+	--oc-2: rgb(from var(--t1) r g b / 80%);
+	/* On a light theme see-through text turns too pale; Tern's own muted colors stay readable there. */
+	--oc-3: light-dark(var(--t3), rgb(from var(--t1) r g b / 64%));
+	--oc-4: light-dark(var(--t4), rgb(from var(--t1) r g b / 54%));
+	--oc-sel: var(--fill-3);
+	--oc-field: var(--bg-1);
+	--oc-pop: var(--bg-6);
+
+	--oc-work: var(--live);
+	--oc-ask: var(--warn);
+	--oc-ask-ink: light-dark(#fff, #1c1204);
+	--oc-done: var(--accent);
+	--oc-err: var(--bad);
+	--oc-ok: var(--ok);
+
+	/* The variables Tern paints its own tab colors with. */
+	--oc-red: var(--data-5, #e5718c);
+	--oc-orange: var(--data-2, #ee7c4c);
+	--oc-yellow: var(--data-6, #e2a043);
+	--oc-green: var(--data-1, #22b573);
+	--oc-teal: var(--data-4, #14b8b0);
+	--oc-blue: var(--data-0, #17a9cf);
+	--oc-purple: var(--data-7, #5b9cf5);
+	--oc-pink: var(--data-3, #d670a6);
+
+	container: oc / inline-size;
+	flex: 1 1 auto;
+	width: 100%;
+	min-width: 0;
+	min-height: 0;
+	font: 400 14px/1.35 var(--sans);
+	color: var(--oc-1);
+}
+
+:scope:not([hidden]),
+:scope > .plugin-ui,
+:scope > .plugin-ui > div {
+	display: flex;
+	flex-direction: column;
+}
+
+:scope > .plugin-ui,
+:scope > .plugin-ui > div,
+.oc-root {
+	flex: 1 1 auto;
+	min-width: 0;
+	min-height: 0;
+}
+
+.oc-root {
+	position: relative;
+	display: flex;
+	flex-direction: column;
+}
+
+*,
+*::before,
+*::after {
+	box-sizing: border-box;
+}
+
+* {
+	user-select: none;
+	scrollbar-width: thin;
+}
+
+button,
+input {
+	margin: 0;
+	padding: 0;
+	border: 0;
+	border-radius: 0;
+	background: none;
+	box-shadow: none;
+	font: inherit;
+	color: inherit;
+}
+
+button {
+	text-align: left;
+	cursor: pointer;
+}
+
+input {
+	user-select: text;
+}
+
+:focus-visible {
+	outline: 1.5px solid var(--accent);
+	outline-offset: -1.5px;
+}
+
+.oc-ico {
+	display: block;
+	flex: none;
+	width: 16px;
+	height: 16px;
+}
+
+.oc-ico > svg {
+	display: block;
+	width: 100%;
+	height: 100%;
+	stroke-width: 1.65;
+}
+
+.oc-ib {
+	display: grid;
+	flex: none;
+	place-items: center;
+	width: 24px;
+	height: 24px;
+	border-radius: 6px;
+	color: var(--oc-3);
+	transition:
+		background 0.1s,
+		color 0.1s,
+		transform 0.15s var(--out);
+}
+
+.oc-ib:hover {
+	background: var(--fill-4);
+	color: var(--oc-1);
+}
+
+.oc-ib:active {
+	transform: scale(0.9);
+}
+
+.oc-ib > .oc-ico {
+	width: 15px;
+	height: 15px;
+}
+
+.oc-btn {
+	display: inline-flex;
+	flex: none;
+	align-items: center;
+	justify-content: center;
+	gap: 7px;
+	height: 28px;
+	padding: 0 12px;
+	border-radius: var(--r-ctl);
+	background: var(--oc-sel);
+	font-size: 13px;
+	transition: background 0.1s;
+}
+
+.oc-btn:hover {
+	background: var(--fill-4);
+}
+
+.oc-btn > .oc-ico {
+	width: 13px;
+	height: 13px;
+}
+
+.oc-btn.oc-bad {
+	background: var(--bad-fill);
+	color: #fff;
+}
+
+.oc-btn.oc-bad:hover {
+	background: var(--bad-fill-hover);
+}
+
+.oc-btn:disabled {
+	opacity: 0.45;
+	pointer-events: none;
+}
+
+.oc-still,
+.oc-still *,
+.oc-still *::before,
+.oc-still *::after {
+	animation: none !important;
+	transition: none !important;
+}

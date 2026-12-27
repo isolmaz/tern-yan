@@ -1,0 +1,212 @@
+/*
+ * Every rule needs our drawn root in the side column. Without it (native list on, bundle failed, core gone, plugin off,
+ * tabs on top) nothing here matches and Tern's own list and strip are untouched.
+ */
+html.tabs-v aside#sidebar:has(> .plugin-mount[data-plugin='yan'] .oc-root) {
+	/* Room for window buttons Tern draws over the column's top left; 0 when they are elsewhere. */
+	--oc-top: min(calc(var(--tn-bar, 0px) / var(--tn-zoom, 1)), calc(var(--tl-inset, 0px) * 1000));
+	padding: var(--oc-top) 0 0;
+
+	> nav.tn-vt,
+	> .tn-vt-ghosts,
+	> .tn-vt-find,
+	> #tn-ib-badge-foot {
+		display: none;
+	}
+
+	> .plugin-mount[data-plugin='yan'],
+	> .plugin-mount[data-plugin='yan'] > .plugin-ui {
+		display: flex;
+		flex: 1 1 auto;
+		flex-direction: column;
+		min-width: 0;
+		min-height: 0;
+	}
+
+	/* The strip dragged the window from here before it moved down. 10px is the panel's empty top margin. */
+	&::before {
+		content: '';
+		position: absolute;
+		z-index: 5;
+		top: 0;
+		left: 0;
+		right: 0;
+		height: calc(var(--oc-top) + 10px);
+		-webkit-app-region: drag;
+	}
+
+	/* Tern's update and sign-in buttons float above the foot; --oc-notice tells foot.css to leave them that room. */
+	> .tn-up,
+	> .tn-kick {
+		position: absolute;
+		z-index: 5;
+		bottom: 60px;
+		left: 12px;
+		margin: 0;
+	}
+}
+
+html.tabs-v:is(.lay-rail, .lay-float) aside#sidebar:has(> .plugin-mount[data-plugin='yan'] .oc-root) {
+	--oc-top: calc(var(--tn-rail-top, 0px) / var(--tn-zoom, 1));
+}
+
+html.tabs-v:is(.tn-update, .tn-cloud):is(.lay-studio, .lay-rail, .lay-float) aside#sidebar > .plugin-mount[data-plugin='yan'] {
+	--oc-notice: 40px;
+}
+
+html.tabs-v.tn-update.tn-cloud:is(.lay-studio, .lay-rail, .lay-float) aside#sidebar > .plugin-mount[data-plugin='yan'] {
+	--oc-notice: 72px;
+}
+
+html.tabs-v.tn-update aside#sidebar:has(> .plugin-mount[data-plugin='yan'] .oc-root) > .tn-kick {
+	bottom: 92px;
+}
+
+/*
+ * The strip over our 52px foot: picture centered at 26px, then files, sessions and + (32px each) left of our 32px bell
+ * and its 8px margin. Tiles and Dock keep the strip over the stage, so it stays there.
+ */
+html.tabs-v:is(.lay-studio, .lay-rail, .lay-float)
+	aside#sidebar:has(> .plugin-mount[data-plugin='yan'] .oc-root)
+	~ nav#tabbar {
+	top: auto;
+	right: auto;
+	bottom: 0;
+	left: 0;
+	width: var(--vt-w);
+	height: 52px;
+	/* Narrower in a column of 300px or less; foot.css leaves the same room at the same widths. */
+	--oc-bt: clamp(26px, calc((var(--vt-w) - 300px) * 99), 32px);
+	padding: 0 clamp(36px, calc((var(--vt-w) - 300px) * 99), 40px) 0 12px;
+	flex-direction: row;
+	align-items: center;
+	justify-content: flex-start;
+	pointer-events: none; /* A click on the picture reaches our button below it. */
+	-webkit-app-region: no-drag;
+
+	.tb-in {
+		flex: 1 1 auto;
+		flex-direction: row;
+		align-items: center;
+		gap: 0;
+		height: 100%;
+		padding: 0;
+	}
+
+	#tn-session-tab,
+	.tb-files,
+	.tb-add,
+	.tb-set,
+	.tb-blocks.open,
+	.tn-up,
+	.tn-kick {
+		pointer-events: auto;
+	}
+
+	.tn-peers {
+		order: 0;
+		flex: none;
+		width: 28px;
+		min-width: 28px;
+		height: 28px;
+		margin: 0 auto 0 0;
+		padding: 0;
+		border-radius: 50%;
+	}
+
+	/* The limit ring around the picture is ours. */
+	.tn-peer-av.tn-me {
+		width: 28px;
+		height: 28px;
+		margin: 0;
+		font-size: 13px;
+		box-shadow: none;
+	}
+
+	.tn-peer-av:not(.tn-me),
+	.tn-peer-more,
+	.tn-peers-nm {
+		display: none;
+	}
+
+	#tn-session-tab,
+	.tb-files,
+	.tb-add,
+	.tb-set {
+		display: inline-flex;
+		flex: none;
+		align-items: center;
+		justify-content: center;
+		width: var(--oc-bt);
+		height: 32px;
+		margin: 0;
+		padding: 0;
+		border-radius: 8px;
+
+		.ico {
+			width: 16px;
+			height: 16px;
+		}
+	}
+
+	/* Signed out there is no picture to push the buttons to the right. */
+	.tb-files {
+		order: 1;
+		margin-left: auto;
+	}
+
+	#tn-session-tab {
+		order: 2;
+	}
+
+	.tb-add {
+		order: 3;
+	}
+
+	/* Leaves its room to the profile name in a column of 250px or less; the menu always has Tern settings. */
+	.tb-set {
+		order: 4;
+		width: clamp(0px, calc((var(--vt-w) - 250px) * 99), var(--oc-bt));
+		overflow: hidden;
+	}
+
+	#tn-session-tab .nmw,
+	#tn-ib-badge-bar {
+		display: none;
+	}
+
+	/* Opens upward: below the foot is outside the window. */
+	.tb-blocks {
+		top: auto;
+		bottom: calc(100% + 4px);
+	}
+
+	.tn-up,
+	.tn-kick {
+		position: absolute;
+		bottom: 60px;
+		left: 12px;
+		margin: 0;
+	}
+}
+
+html.tabs-v:is(.lay-studio, .lay-rail, .lay-float)
+	aside#sidebar:has(> .plugin-mount[data-plugin='yan'] .oc-root)
+	~ nav#tabbar
+	#tn-session-tab::after {
+	display: none;
+}
+
+html.tabs-v.tn-update:is(.lay-studio, .lay-rail, .lay-float)
+	aside#sidebar:has(> .plugin-mount[data-plugin='yan'] .oc-root)
+	~ nav#tabbar
+	.tn-kick {
+	bottom: 92px;
+}
+
+/* With hidden side tabs the column ends at the widget bar. */
+html.tabs-v.tabs-auto.tn-widgets:is(.lay-studio, .lay-rail, .lay-float)
+	aside#sidebar:has(> .plugin-mount[data-plugin='yan'] .oc-root)
+	~ nav#tabbar {
+	bottom: var(--tn-wg-height);
+}

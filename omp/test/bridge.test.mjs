@@ -1,0 +1,424 @@
+import assert from "node:assert/strict";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
+import bridge from "../yan-bridge.ts";
+
+/** Starts the bridge on a recorded omp API; `omp` holds what that API answers. */
+function start(t, { mode = "tui", kind = "main" } = {}) {
+  const dir = mkdtempSync(join(tmpdir(), "yan-bridge-"));
+  process.env.YAN_BRIDGE_DIR = dir;
+
+  const handlers = new Map();
+  const channels = new Map();
+  let tick = () => {};
+  const omp = { id: "s1", title: undefined, jobs: [], approvals: [], renames: [] };
+
+  bridge({
+    on: (event, handler) => handlers.set(event, handler),
+    events: {
+      on(channel, handler) {
+        channels.set(channel, handler);
+        return () => channels.delete(channel);
+      },
+    },
+    getSessionName: () => omp.title,
+    async setSessionName(name) {
+      omp.renames.push(name);
+      omp.title = name;
+    },
+  });
+
+  const ctx = {
+    mode,
+    agent: { kind },
+    isIdle: () => true,
+    sessionManager: {
+      getSessionId: () => omp.id,
+      getSessionFile: () => join("sessions", `${omp.id}.jsonl`),
+    },
+    getAsyncJobSnapshot: () => ({ running: omp.jobs, recent: [] }),
+    getPendingToolApprovals: () => omp.approvals,
+    setInterval(callback) {
+      tick = callback;
+      return 1;
+    },
+    clearTimer() {
+      tick = () => {};
+    },
+  };
+
+  const emit = (type, event = {}) => handlers.get(type)({ type, ...event }, ctx);
+  const live = (id = "s1") => {
+    try {
+      return JSON.parse(readFileSync(join(dir, "live", `${id}.json`), "utf8"));
+    } catch {
+      return undefined;
+    }
+  };
+  /** Lets the bridge's timer run until `check` holds. */
+  const until = async (check) => {
+    for (let turn = 0; turn < 500; turn += 1) {
+      if (check()) return;
+      tick();
+      await delay(10);
+    }
+    assert.fail(`never held: ${check}\nlive: ${JSON.stringify(live(omp.id))}`);
+  };
+
+  t.after(async () => {
+    await emit("session_shutdown");
+    rmSync(dir, { recursive: true, force: true });
+  });
+  emit("session_start");
+  return { dir, omp, emit, live, until, tick: () => tick(), publish: (name, data) => channels.get(name)?.(data) };
+}
+
+const user = { role: "user", content: "Go" };
+const reply = (text, stopReason = "stop", errorMessage = undefined) => ({
+  role: "assistant",
+  stopReason,
+  errorMessage,
+  content: [
+    { type: "thinking", thinking: "Not for the sidebar" },
+    { type: "text", text },
+  ],
+});
+
+test("a turn goes from working through a question to done", async (t) => {
+  const { emit, live, until } = start(t);
+  await until(() => live()?.turn === "idle");
+  assert.equal(live().v, 1);
+  assert.equal(live().id, "s1");
+  assert.equal(live().file, join("sessions", "s1.jsonl"));
+  assert.equal(live().pid, process.pid);
+
+  emit("agent_start");
+  await until(() => live()?.turn === "working");
+
+  const html =
+    "<form><p>Some context</p><fieldset><legend>Save in the <b>browser</b>\n &amp; on the server?</legend><input name=a></fieldset></form>";
+  emit("tool_execution_start", { toolCallId: "c1", toolName: "read", args: {} });
+  emit("tool_execution_start", { toolCallId: "c2", toolName: "ask", args: { html } });
+  await delay(50);
+  assert.equal(live().turn, "working", "the form opens after the earlier call of the batch");
+  emit("tool_execution_end", { toolCallId: "c1", toolName: "read" });
+  await until(() => live()?.turn === "waiting");
+  assert.equal(live().ask, "Save in the browser & on the server?");
+
+  emit("tool_execution_end", { toolCallId: "c2", toolName: "ask" });
+  await until(() => live()?.turn === "working");
+  assert.equal(live().ask, undefined);
+
+  emit("agent_end", { messages: [user, reply("\n\nSaves are on the server.\nDetails follow.")] });
+  await until(() => live()?.turn === "idle");
+  assert.equal(live().done, "Saves are on the server.");
+  assert.equal(live().err, undefined);
+});
+
+test("the first paragraph is the question of a form without a legend", async (t) => {
+  const { emit, live, until } = start(t);
+  emit("agent_start");
+  emit("tool_execution_start", {
+    toolCallId: "c1",
+    toolName: "ask",
+    args: { html: `<form><!-- <p>no</p> --><p>Which name?<input name="n"><p>${"x".repeat(300)}</p></form>` },
+  });
+  await until(() => live()?.ask === "Which name?");
+
+  emit("tool_execution_end", { toolCallId: "c1", toolName: "ask" });
+  emit("tool_execution_start", {
+    toolCallId: "c2",
+    toolName: "ask",
+    args: { html: `<form><p>${"x".repeat(300)}</p></form>` },
+  });
+  await until(() => live()?.ask?.startsWith("xxx"));
+  assert.equal(live().ask.length, 200);
+});
+
+test("a failed turn reports its error without account data, and only once omp gives up", async (t) => {
+  const { emit, live, until } = start(t);
+  const failed = [user, reply("", "error", "429 limit reached\nfor someone@example.com in org-12345678abc")];
+  emit("agent_start");
+  await until(() => live()?.turn === "working");
+  emit("agent_end", { messages: failed, willContinue: true });
+  await delay(50);
+  assert.equal(live().turn, "working");
+  assert.equal(live().err, undefined);
+
+  emit("agent_start");
+  emit("agent_end", { messages: failed });
+  await until(() => live()?.turn === "idle");
+  assert.equal(live().err, "429 limit reached for … in …");
+  assert.equal(live().done, undefined);
+
+  emit("agent_start");
+  await until(() => live()?.turn === "working");
+  assert.equal(live().err, undefined);
+});
+
+test("a turn the user stops is not an error", async (t) => {
+  const { emit, live, until } = start(t);
+  emit("agent_start");
+  emit("tool_execution_start", { toolCallId: "c1", toolName: "ask", args: { html: "<form><p>Which one?</p></form>" } });
+  await until(() => live()?.turn === "waiting");
+  emit("agent_end", { messages: [user, reply("Half an ans", "aborted", "Request was aborted")] });
+  await until(() => live()?.turn === "idle");
+  assert.equal(live().ask, undefined);
+  assert.equal(live().err, undefined);
+  assert.equal(live().done, undefined);
+});
+
+test("background commands are listed until they end", async (t) => {
+  const { omp, emit, live, until } = start(t);
+  const command = `pnpm dev ${"--flag ".repeat(20)}`;
+  emit("agent_start");
+  omp.jobs = [
+    { id: "j1", type: "bash", label: "pnpm dev", command },
+    { id: "j2", type: "bash", label: "pnpm test" },
+    { id: "j3", type: "eval", label: "cell" },
+  ];
+  emit("agent_end", { messages: [user, reply("Started both.")], willContinue: true, awaitingAsyncWork: true });
+  await until(() => live()?.bg.length === 2);
+  assert.equal(live().turn, "idle");
+  assert.equal(live().done, "Started both.");
+  assert.equal(live().bg[0].label.length, 60);
+  assert.deepEqual(live().bg[1], { id: "j2", label: "pnpm test" });
+
+  omp.jobs = [omp.jobs[1]];
+  await until(() => live()?.bg.length === 1);
+  assert.equal(live().bg[0].id, "j2");
+});
+
+test("subagents count whether they run as jobs or inside a tool call", async (t) => {
+  const { omp, emit, live, until, publish } = start(t);
+  emit("agent_start");
+  omp.jobs = [{ id: "a1", type: "task", label: "Review" }];
+  emit("tool_execution_start", { toolCallId: "c1", toolName: "task", args: {} });
+  publish("task:subagent:lifecycle", { id: "A1", status: "started", parentToolCallId: "c1", detached: true });
+  publish("task:subagent:lifecycle", { id: "A2", status: "started", parentToolCallId: "c1" });
+  publish("task:subagent:lifecycle", { id: "A3", status: "started", parentToolCallId: "call-of-a-subagent" });
+  await until(() => live()?.subs === 2);
+
+  publish("task:subagent:lifecycle", { id: "A2", status: "completed", parentToolCallId: "c1" });
+  emit("tool_execution_end", { toolCallId: "c1", toolName: "task" });
+  emit("agent_end", { messages: [user, reply("Waiting.")], willContinue: true, awaitingAsyncWork: true });
+  await until(() => live()?.done === "Waiting.");
+  assert.equal(live().subs, 1);
+  assert.equal(live().turn, "working");
+
+  omp.jobs = [];
+  await until(() => live()?.subs === 0);
+  assert.equal(live().turn, "idle");
+});
+
+test("tool approvals and plan reviews wait for the user", async (t) => {
+  const { omp, emit, live, until } = start(t);
+  emit("agent_start");
+  omp.approvals = [{ approvalId: "p1", prompt: { full: "", compact: "Allow tool: bash\nrm -rf build" } }];
+  await until(() => live()?.turn === "waiting");
+  assert.equal(live().ask, "Allow tool: bash · rm -rf build");
+  omp.approvals = [];
+  await until(() => live()?.turn === "working");
+
+  emit("plan_review_requested", { reviewId: "r1", title: "Move saves" });
+  await until(() => live()?.ask === "Plan review: Move saves");
+  emit("plan_review_resolved", { reviewId: "r1", choice: "execute" });
+  await until(() => live()?.turn === "working");
+});
+
+test("switching the session retires the old file and starts a clean one", async (t) => {
+  const { dir, omp, emit, live, until } = start(t);
+  emit("agent_start");
+  await until(() => live()?.turn === "working");
+
+  omp.id = "s2";
+  emit("session_switch", { reason: "new" });
+  await until(() => live("s2") && !live("s1"));
+  assert.equal(live("s2").turn, "idle");
+  assert.equal(live("s2").file, join("sessions", "s2.jsonl"));
+
+  omp.id = "s3";
+  emit("session_branch", { reason: "branch" });
+  await until(() => live("s3") && !live("s2"));
+  assert.deepEqual(readdirSync(join(dir, "live")), ["s3.json"]);
+});
+
+test("a rename command is applied once and deleted", async (t) => {
+  const { dir, omp, live, until, tick } = start(t);
+  const command = join(dir, "cmd", "s1.json");
+  mkdirSync(join(dir, "cmd"));
+  writeFileSync(join(dir, "cmd", "other.json"), JSON.stringify({ v: 1, rename: "Not this chat" }));
+  writeFileSync(command, '{"v":1,"rena');
+  tick();
+  await delay(50);
+  assert.deepEqual(omp.renames, []);
+
+  writeFileSync(command, JSON.stringify({ v: 1, rename: "New name" }));
+  tick();
+  tick();
+  await until(() => !existsSync(command) && live()?.title === "New name");
+  tick();
+  await delay(50);
+  assert.deepEqual(omp.renames, ["New name"]);
+  assert.ok(existsSync(join(dir, "cmd", "other.json")));
+});
+
+test("a rename queued while the chat was closed is applied when it opens", async (t) => {
+  const { dir, omp, emit, until } = start(t);
+  mkdirSync(join(dir, "cmd"));
+  writeFileSync(join(dir, "cmd", "s2.json"), JSON.stringify({ v: 1, rename: "Queued name" }));
+  omp.id = "s2";
+  emit("session_switch", { reason: "resume" });
+  await until(() => !existsSync(join(dir, "cmd", "s2.json")));
+  assert.deepEqual(omp.renames, ["Queued name"]);
+});
+
+test("an unchanged state is written again only every 30 seconds", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 1_000_000 });
+  const { live, until, tick } = start(t);
+  await until(() => live()?.at === 1_000_000);
+  t.mock.timers.setTime(1_029_999);
+  tick();
+  await delay(100);
+  assert.equal(live().at, 1_000_000);
+  t.mock.timers.setTime(1_030_000);
+  await until(() => live()?.at === 1_030_000);
+});
+
+test("a chat id with a path in it names no file", async (t) => {
+  const { dir, omp, live, until, tick } = start(t);
+  await until(() => live());
+  const other = join(dir, "other.json");
+  writeFileSync(other, JSON.stringify({ rename: "Taken" }));
+  omp.id = "../other";
+  tick();
+  await until(() => !live());
+  omp.id = "s2";
+  await until(() => live("s2"));
+  assert.deepEqual(JSON.parse(readFileSync(other, "utf8")), { rename: "Taken" });
+  assert.deepEqual(omp.renames, []);
+});
+
+test("shutdown deletes the live file for good", async (t) => {
+  const { dir, emit, live, until, tick } = start(t);
+  emit("agent_start");
+  await until(() => live()?.turn === "working");
+  await emit("session_shutdown");
+  assert.deepEqual(readdirSync(join(dir, "live")), []);
+  tick();
+  emit("agent_end", { messages: [user, reply("Late")] });
+  await delay(50);
+  assert.deepEqual(readdirSync(join(dir, "live")), []);
+});
+
+for (const session of [{ kind: "sub" }, { mode: "print" }]) {
+  test(`nothing is reported for ${JSON.stringify(session)}`, async (t) => {
+    const { dir, emit, tick } = start(t, session);
+    emit("agent_start");
+    emit("agent_end", { messages: [user, reply("Done")] });
+    tick();
+    await delay(50);
+    assert.deepEqual(readdirSync(dir), []);
+  });
+}
+
+test("keys and passwords never reach the live file", async (t) => {
+  const { omp, emit, live, until } = start(t);
+  omp.jobs = [
+    { id: "j1", type: "bash", command: "API_KEY=abcd1234 pnpm dev" },
+    { id: "j2", type: "bash", command: "deploy --token abcd1234 --region eu" },
+    { id: "j3", type: "bash", command: "psql postgres://app:abcd1234@db/main" },
+    { id: "j4", type: "bash", command: 'set DB_PASSWORD = "abcd 1234" && run' },
+    { id: "j5", type: "bash", command: "pnpm test --filter=token-list" },
+  ];
+  omp.approvals = [{ approvalId: "p1", prompt: { full: "", compact: 'curl -H "Authorization: Bearer abcd1234.efgh" https://x.dev' } }];
+  await until(() => live()?.bg.length === 5);
+  assert.deepEqual(live().bg.map((job) => job.label), [
+    "API_KEY=… pnpm dev", "deploy --token … --region eu", "psql postgres://app:…@db/main", "set DB_PASSWORD = … && run", "pnpm test --filter=token-list",
+  ]);
+  assert.equal(live().ask, 'curl -H "Authorization: Bearer …" https://x.dev');
+  omp.approvals = [];
+  emit("agent_end", { messages: [user, reply("Your key is sk-proj-abcd1234efgh.")] });
+  await until(() => live()?.done);
+  assert.equal(live().done, "Your key is ….");
+});
+
+for (const [command, label] of [
+  ['curl -H "X-Api-Key: hunter" x.dev', 'curl -H "X-Api-Key: …" x.dev'],
+  ['curl -H "Authorization: token hunter" x.dev', 'curl -H "Authorization: token …" x.dev'],
+  ['curl -H "Authorization: hunter" x.dev', 'curl -H "Authorization: …" x.dev'],
+  ["curl -H 'Cookie: sid=hunter; b=two' x.dev", "curl -H 'Cookie: …' x.dev"],
+  ["curl -u ada:hunter x.dev", "curl -u ada:… x.dev"],
+  ["curl --user 'ada:hunter' x.dev", "curl --user 'ada:…' x.dev"],
+  ["mysql -uroot -phunter shop", "mysql -uroot -p… shop"],
+  ["sshpass -p hunter ssh ada@box", "sshpass -p … ssh ada@box"],
+  ["docker login -u ada -p hunter x.dev", "docker login -u ada -p … x.dev"],
+  ["redis-cli -a hunter ping", "redis-cli -a … ping"],
+  ["MYSQL_PWD=hunter mysql shop", "MYSQL_PWD=… mysql shop"],
+  ["DB_PASS=hunter pnpm dev", "DB_PASS=… pnpm dev"],
+  ["Connect-Box -Password hunter -Name a", "Connect-Box -Password … -Name a"],
+  ['{"password":"hunter","api_key": "two"}', '{"password":…,"api_key": …}'],
+  ['curl -d "{\\"token\\":\\"hunter\\"}" x.dev', 'curl -d "{\\"token\\":\\…}" x.dev'],
+  ["password: hunter", "password: …"],
+  ['export API_KEY="hunter two', "export API_KEY=…"],
+  ["docker run -p 8080:80 web", "docker run -p 8080:80 web"],
+  ["PWD=/srv/app make", "PWD=/srv/app make"],
+  ["Which key: Enter or Space?", "Which key: Enter or Space?"],
+  ["mkdir -p src/pass && ls -a", "mkdir -p src/pass && ls -a"],
+]) {
+  test(`the live file shows ${label}`, async (t) => {
+    const { omp, live, until } = start(t);
+    omp.jobs = [{ id: "j1", type: "bash", command }];
+    await until(() => live()?.bg.length === 1);
+    assert.equal(live().bg[0].label, label);
+  });
+}
+
+test("the chat title is shown as omp stores it", async (t) => {
+  const { omp, live, until } = start(t);
+  omp.title = "Forgot password: email\nflow";
+  await until(() => live()?.title);
+  assert.equal(live().title, "Forgot password: email flow");
+});
+
+test("a very long command or error does not hold omp up", async (t) => {
+  const { omp, emit, live, until } = start(t);
+  const began = performance.now();
+  omp.jobs = [{ id: "j1", type: "bash", command: `docker login -p abcd1234 && run ${"-p x ".repeat(12_000)}` }];
+  await until(() => live()?.bg.length === 1);
+  emit("agent_start");
+  emit("agent_end", { messages: [{ role: "assistant", stopReason: "error", errorMessage: `Failed ${"x".repeat(60_000)}`, content: [] }] });
+  assert.ok(performance.now() - began < 1000, `took ${Math.round(performance.now() - began)} ms`);
+  assert.match(live().bg[0].label, /^docker login -p … && run -p x/);
+});
+
+test("a secret cut off by the length limit does not show", async (t) => {
+  const { omp, live, until } = start(t);
+  const hidden = `API_KEY=${"a1".repeat(970)}`;
+  omp.jobs = [
+    { id: "j1", type: "bash", command: `${hidden} run --region eu-west-1 sk-proj-${"b2".repeat(60)}` },
+    { id: "j2", type: "bash", command: `JWT=eyJhbGciOiJSUzI1NiJ9.eyJ${"c3".repeat(1500)}.sig run` },
+    { id: "j3", type: "bash", command: `echo ${"d".repeat(1995)}` },
+  ];
+  await until(() => live()?.bg.length === 3);
+  assert.doesNotMatch(live().bg[0].label, /sk-|b2/);
+  assert.doesNotMatch(live().bg[1].label, /eyJ|c3/);
+  assert.match(live().bg[2].label, /^echo d+…$/);
+});
+
+test("a password after Basic is hidden, the word itself in a sentence is not", async (t) => {
+  const { omp, live, until } = start(t);
+  omp.jobs = [
+    { id: "j1", type: "bash", command: "curl -H 'Authorization: Basic dXNlcjpwYXNz' x.dev" },
+    { id: "j2", type: "bash", command: "send Bearer abcdefgh1234" },
+    { id: "j3", type: "bash", command: "Use Basic authentication or OAuth?" },
+    { id: "j4", type: "bash", command: "Basic calculator app" },
+  ];
+  await until(() => live()?.bg.length === 4);
+  assert.deepEqual(live().bg.map((job) => job.label), [
+    "curl -H 'Authorization: Basic …' x.dev", "send Bearer …", "Use Basic authentication or OAuth?", "Basic calculator app",
+  ]);
+});

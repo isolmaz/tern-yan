@@ -1,0 +1,412 @@
+import assert from "node:assert/strict";
+import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { createInterface } from "node:readline";
+import { DatabaseSync } from "node:sqlite";
+import { test } from "node:test";
+import { projectId } from "../sessions.mjs";
+
+const MAIN = join(import.meta.dirname, "..", "main.mjs");
+// A real folder outside any temp folder, wherever this repository is, so its chats form a project.
+const PROJECT = dirname(process.execPath);
+const PID = projectId(PROJECT);
+const GONE = join(homedir(), "yan-test-folder-that-does-not-exist");
+const CHAT = "11111111-2222-4333-8444-555555555555";
+const LOST = "66666666-7777-4888-9999-000000000000";
+const WAIT = 10_000;
+
+function omp(t) {
+  const root = mkdtempSync(join(tmpdir(), "yan-core-"));
+  t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }));
+  const home = join(root, "omp");
+  mkdirSync(join(home, "agent"), { recursive: true });
+  mkdirSync(join(home, "profiles", "work", "agent"), { recursive: true });
+  mkdirSync(join(home, "yan", "live"), { recursive: true });
+  return { home, data: join(root, "data") };
+}
+
+function writeChat(agentDir, { id, cwd, title }) {
+  const timestamp = new Date(Date.now() - 10 * 60_000).toISOString();
+  const file = join(agentDir, "sessions", "folder", `${timestamp.replace(/[:.]/g, "-")}_${id}.jsonl`);
+  const records = [
+    { type: "title", v: 1, title },
+    { type: "session", version: 3, id, timestamp, cwd },
+    { type: "message", id: "m1", parentId: null, timestamp, message: { role: "user", content: "text" } },
+  ];
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, records.map((record) => `${JSON.stringify(record)}\n`).join(""));
+  return file;
+}
+
+/** `preload` is module code that runs in the core's process before it. */
+function startCore(t, { home, data }, preload = "") {
+  const env = { ...process.env, YAN_OMP_HOME: home, YAN_BRIDGE_DIR: join(home, "yan") };
+  const child = spawn(process.execPath, ["--import", `data:text/javascript,${encodeURIComponent(preload)}`, MAIN], { env, stdio: ["pipe", "pipe", "pipe"] });
+  t.after(() => child.kill());
+  const messages = [];
+  let errors = "";
+  let wake = () => {};
+  let read = 0;
+  child.stderr.setEncoding("utf8").on("data", (text) => {
+    errors += text;
+  });
+  createInterface({ input: child.stdout }).on("line", (line) => {
+    messages.push(JSON.parse(line));
+    wake();
+  });
+  const send = (message) => child.stdin.write(`${typeof message === "string" ? message : JSON.stringify(message)}\n`);
+  /** The next unread message that fits; the ones before it count as read. */
+  const next = async (what, fits) => {
+    const deadline = Date.now() + WAIT;
+    for (;;) {
+      while (read < messages.length) {
+        const message = messages[read++];
+        if (fits(message)) return message;
+      }
+      const left = deadline - Date.now();
+      if (left <= 0) throw new Error(`no message: ${what}; stderr: ${errors}`);
+      await new Promise((resolve) => {
+        const timer = setTimeout(resolve, left);
+        wake = () => {
+          clearTimeout(timer);
+          resolve();
+        };
+      });
+    }
+  };
+  return {
+    messages, send,
+    errors: () => errors,
+    ui: (a, ...v) => send({ t: "ui", a, v }),
+    model: async (what, fits = () => true) => (await next(what, (message) => message.t === "model" && fits(message.m))).m,
+    todo: async (op) => next(op, (message) => message.t === "do" && message.op === op),
+    stop: async () => {
+      const closed = once(child, "close");
+      child.stdin.end();
+      return (await closed)[0];
+    },
+  };
+}
+
+const live = (file, change = {}) => ({
+  t: "live", lang: "en", motion: true, focused: 1, active: true, tern: { theme: "titanium", font: "Geist", size: 14, width: 329 },
+  tabs: [{ id: 1, pos: 1, title: "shell", cwd: PROJECT, panes: 1 }, { id: 7, pos: 2, title: "omp", cwd: PROJECT, panes: 1 }],
+  agents: [{ pane: 9, tab: 7, state: "idle", file, cwd: PROJECT }],
+  ...change,
+});
+
+test("the core follows a chat from first model to exit", async (t) => {
+  const paths = omp(t);
+  const file = writeChat(join(paths.home, "profiles", "work", "agent"), { id: CHAT, cwd: PROJECT, title: "Save game design" });
+  const lost = writeChat(join(paths.home, "agent"), { id: LOST, cwd: GONE, title: "Old invoice tool" });
+  const scan = join(paths.home, "scan");
+  // The chat folders answer once the file is there, so the first model always comes before the chats.
+  const core = startCore(t, paths, `
+    import fs from "node:fs";
+    import { syncBuiltinESMExports } from "node:module";
+    const { existsSync, promises: { readdir } } = fs;
+    fs.promises.readdir = async (...args) => {
+      while (!existsSync(${JSON.stringify(scan)})) await new Promise((resolve) => setTimeout(resolve, 10));
+      return readdir(...args);
+    };
+    syncBuiltinESMExports();
+  `);
+
+  core.send({ t: "hello", data: paths.data, lang: "en" });
+  assert.equal((await core.model("first")).status, "loading");
+  writeFileSync(scan, "");
+  const ready = await core.model("ready", (m) => m.status === "ready");
+  assert.deepEqual([ready.profile, ready.projects.map((p) => p.id), ready.projects[0].ids, ready.missing.ids], ["default", [PID], [CHAT], [LOST]]);
+  assert.deepEqual([ready.chats[CHAT].title, ready.chats[CHAT].st, ready.chats[CHAT].age], ["Save game design", "closed", 10]);
+
+  core.send(live(file, { agents: [{ pane: 9, tab: 7, state: "working", file, cwd: PROJECT }] }));
+  const working = await core.model("working", (m) => m.chats[CHAT].st === "work");
+  assert.deepEqual([working.chats[CHAT].tab, working.sel, working.projects[0].ids], [7, "tab:1", [CHAT, "tab:1"]]);
+  assert.ok(working.rev > ready.rev);
+
+  core.send(live(file));
+  core.send({ t: "finished", pane: 9, tab: 7, file, result: "done" });
+  await core.model("done", (m) => m.chats[CHAT].st === "done");
+  core.send(live(file, { focused: 7 }));
+  assert.equal((await core.model("seen", (m) => m.sel === CHAT)).chats[CHAT].st, "idle");
+
+  core.send("{broken");
+  core.ui("rename", CHAT, "New name");
+  assert.deepEqual(await core.todo("renameTab"), { t: "do", op: "renameTab", tab: 7, name: "New name" });
+  await core.model("renamed", (m) => m.chats[CHAT].title === "New name");
+  assert.deepEqual(JSON.parse(readFileSync(join(paths.home, "yan", "cmd", `${CHAT}.json`), "utf8")), { v: 1, rename: "New name" });
+
+  core.ui("open", LOST);
+  const ask = await core.todo("pickFolder");
+  core.send({ t: "done", id: ask.id, ok: true, value: PROJECT });
+  const open = await core.todo("open");
+  assert.deepEqual([open.argv, open.cwd, open.title], [["omp", "--resume", lost], PROJECT, "Old invoice tool"]);
+  core.send({ t: "done", id: open.id, ok: true, value: 12 });
+  const shell = live(file);
+  core.send({ ...shell, tabs: [...shell.tabs, { id: 12, pos: 3, title: "omp", cwd: PROJECT, panes: 1 }] });
+  const owned = await core.model("the new tab belongs to the chat", (m) => m.chats[LOST].tab === 12);
+  assert.equal(owned.chats["tab:12"], undefined);
+  assert.equal(owned.missing.total, 0);
+  assert.ok(owned.projects[0].ids.includes(LOST));
+
+  core.ui("close", CHAT);
+  assert.equal((await core.todo("closeTab")).tab, 7);
+  core.send(live(file, { tabs: [], agents: [], focused: null }));
+  await core.model("closed", (m) => m.chats[CHAT].st === "closed");
+
+  assert.equal(await core.stop(), 0);
+  assert.equal(core.errors(), "yan: ignored an input line (SyntaxError)\n");
+  assert.ok(core.messages.every((message) => message.t === "model" || message.t === "do"));
+  const saved = JSON.parse(readFileSync(join(paths.data, "state.json"), "utf8"));
+  assert.deepEqual([saved.names, saved.folders, saved.finish], [{ [CHAT]: "New name" }, { [LOST]: PROJECT }, {}]);
+});
+
+test("a chat opens in its old folder once the window finds that again", async (t) => {
+  const paths = omp(t);
+  writeChat(join(paths.home, "agent"), { id: LOST, cwd: GONE, title: "Old invoice tool" });
+  const core = startCore(t, paths);
+  core.send({ t: "hello", data: paths.data, lang: "en" });
+  core.send(live(null, { tabs: [], agents: [], focused: null }));
+  await core.model("missing", (m) => m.missing.ids.includes(LOST));
+  core.ui("open", LOST);
+  const ask = await core.todo("pickFolder");
+  core.send({ t: "done", id: ask.id, ok: true, value: GONE });
+  assert.equal((await core.todo("open")).cwd, GONE);
+  assert.equal(await core.stop(), 0);
+});
+
+test("a chat in the second pane of a tab can be selected and reached", async (t) => {
+  const paths = omp(t);
+  const agentDir = join(paths.home, "profiles", "work", "agent");
+  const files = [CHAT, LOST].map((id) => writeChat(agentDir, { id, cwd: PROJECT, title: id }));
+  const core = startCore(t, paths);
+  const split = (focusedPane) => live(null, {
+    focused: 7, focusedPane, agents: files.map((file, i) => ({ pane: 20 + i, tab: 7, state: "idle", file, cwd: PROJECT })),
+  });
+  core.send({ t: "hello", data: paths.data, lang: "en" });
+  core.send(split(20));
+  await core.model("first pane", (m) => m.status === "ready" && m.sel === CHAT);
+  core.ui("open", LOST);
+  assert.deepEqual(await core.todo("focusTab"), { t: "do", op: "focusTab", tab: 7, pane: 21 });
+  core.send(split(21));
+  await core.model("second pane", (m) => m.sel === LOST);
+  assert.equal(await core.stop(), 0);
+});
+
+test("the list keeps up when the clock is set back an hour", async (t) => {
+  const paths = omp(t);
+  const file = writeChat(join(paths.home, "profiles", "work", "agent"), { id: CHAT, cwd: PROJECT, title: "Save game design" });
+  const flag = join(paths.home, "clock-is-back");
+  const core = startCore(t, paths, `
+    import { existsSync } from "node:fs";
+    const now = Date.now;
+    Date.now = () => now() - (existsSync(${JSON.stringify(flag)}) ? 3_600_000 : 0);
+  `);
+  const state = (st) => live(file, { agents: [{ pane: 9, tab: 7, state: st, file, cwd: PROJECT }] });
+  core.send({ t: "hello", data: paths.data, lang: "en" });
+  core.send(state("idle"));
+  await core.model("ready", (m) => m.status === "ready" && m.chats[CHAT].st === "idle");
+  writeFileSync(flag, "");
+  for (const [agent, st] of [["working", "work"], ["idle", "idle"], ["working", "work"]]) {
+    core.send(state(agent));
+    await core.model(st, (m) => m.chats[CHAT].st === st);
+  }
+  assert.equal(await core.stop(), 0);
+});
+
+test("a folder on a share that does not answer holds nothing up", async (t) => {
+  const paths = omp(t);
+  const agentDir = join(paths.home, "profiles", "work", "agent");
+  const SHARE = "\\\\yan-test.invalid\\work\\old";
+  writeChat(agentDir, { id: CHAT, cwd: PROJECT, title: "Here" });
+  writeChat(agentDir, { id: LOST, cwd: SHARE, title: "On the share" });
+  const answer = join(paths.home, "share-answer");
+  // The share answers what the file says, and nothing while there is no file. The timed look comes sooner than in real use.
+  const core = startCore(t, paths, `
+    import fs from "node:fs";
+    import { syncBuiltinESMExports } from "node:module";
+    const { existsSync, promises: { access } } = fs;
+    const every = setInterval;
+    const asked = (path) => String(path) === ${JSON.stringify(SHARE)};
+    fs.existsSync = (path) => asked(path) ? !!Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 3000) && false : existsSync(path);
+    fs.promises.access = async (path) => {
+      if (!asked(path)) return access(path);
+      while (!existsSync(${JSON.stringify(answer)})) await new Promise((resolve) => setTimeout(resolve, 20));
+      if (fs.readFileSync(${JSON.stringify(answer)}, "utf8") !== "there") throw new Error("gone");
+    };
+    globalThis.setInterval = (work, ms) => every(work, ms === 30_000 ? 100 : ms);
+    syncBuiltinESMExports();
+  `);
+  const places = (m) => [m.projects.flatMap((p) => p.ids).sort(), m.missing.ids];
+
+  core.send({ t: "hello", data: paths.data, lang: "en" });
+  assert.deepEqual(places(await core.model("ready", (m) => m.status === "ready")), [[CHAT, LOST], []], "not known yet is not missing");
+  core.ui("copyPath", LOST);
+  assert.equal((await core.todo("copy")).text, SHARE);
+
+  writeFileSync(answer, "gone");
+  await core.model("the share says no", (m) => m.missing.ids.includes(LOST));
+  rmSync(answer);
+  const seen = core.messages.length;
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  core.ui("search", "share");
+  assert.deepEqual(places(await core.model("silent again", (m) => m.search)), [[CHAT], [LOST]]);
+  assert.ok(core.messages.slice(seen).every(({ m }) => !m || m.missing.ids.includes(LOST)), "the last answer stands");
+
+  writeFileSync(answer, "there");
+  await core.model("the share is back", (m) => m.missing.total === 0);
+  assert.equal(await core.stop(), 0);
+  assert.equal(core.errors(), "");
+});
+
+test("a long new name gives way to a later rename inside omp", async (t) => {
+  const paths = omp(t);
+  const agentDir = join(paths.home, "profiles", "work", "agent");
+  const file = writeChat(agentDir, { id: CHAT, cwd: PROJECT, title: "Before" });
+  const [, ...body] = readFileSync(file, "utf8").split("\n");
+  /** What omp does on a rename: a slot of 256 bytes with as much of the title as fits, and a record with all of it. A message follows. */
+  const rename = (title, minutesAgo) => {
+    const slot = { type: "title", v: 1, title, source: "user", updatedAt: new Date().toISOString(), pad: "" };
+    while (Buffer.byteLength(JSON.stringify(slot)) > 255) slot.title = slot.title.slice(0, -1);
+    slot.pad = " ".repeat(255 - Buffer.byteLength(JSON.stringify(slot)));
+    body.splice(-1, 0, JSON.stringify({ type: "title_change", id: `t${body.length}`, timestamp: slot.updatedAt, title, source: "user" }));
+    const timestamp = new Date(Date.now() - minutesAgo * 60_000).toISOString();
+    body.splice(-1, 0, JSON.stringify({ type: "message", id: `m${body.length}`, parentId: null, timestamp, message: { role: "user", content: "text" } }));
+    writeFileSync(file, [JSON.stringify(slot), ...body].join("\n"));
+  };
+  rename("Before", 10); // A slot of full size, so later renames only append.
+  const long = `Şarkı listesi ${"uzun ".repeat(40)}`.slice(0, 199).trim();
+  const core = startCore(t, paths);
+  const look = () => core.send({ t: "finished", pane: 9, tab: 7, file, result: "exited" });
+  core.send({ t: "hello", data: paths.data, lang: "en" });
+  await core.model("ready", (m) => m.status === "ready");
+  core.ui("rename", CHAT, long);
+  await core.model("the new name", (m) => m.chats[CHAT].title === long);
+  rename(JSON.parse(readFileSync(join(paths.home, "yan", "cmd", `${CHAT}.json`), "utf8")).rename, 5);
+  look();
+  await core.model("omp took the name over", (m) => m.chats[CHAT].age === 5 && m.chats[CHAT].title === long);
+  rename("Named in omp", 1);
+  look();
+  await core.model("omp's name", (m) => m.chats[CHAT].title === "Named in omp");
+  assert.equal(await core.stop(), 0);
+});
+
+test("a chat that finishes in front of the user stays seen with two windows", async (t) => {
+  const paths = omp(t);
+  const file = writeChat(join(paths.home, "profiles", "work", "agent"), { id: CHAT, cwd: PROJECT, title: "Save game design" });
+  const [front, back] = [startCore(t, paths), startCore(t, paths)];
+  for (const [core, change] of [[front, { focused: 7 }], [back, { active: false }]]) {
+    core.send({ t: "hello", data: paths.data, lang: "en" });
+    core.send(live(file, change));
+    await core.model("ready", (m) => m.status === "ready" && m.chats[CHAT].st === "idle");
+  }
+  for (const core of [front, back]) core.send({ t: "finished", pane: 9, tab: 7, file, result: "done" });
+  front.send(live(file)); // The user goes to another tab.
+  await back.model("marked by the other window", (m) => m.chats[CHAT].st === "done");
+  await back.model("cleared by the one in front", (m) => m.chats[CHAT].st === "idle");
+  assert.ok(front.messages.every(({ m }) => m?.chats[CHAT]?.st !== "done"));
+  assert.deepEqual([await front.stop(), await back.stop()], [0, 0]);
+});
+
+test("the bridge's live files reach the model", async (t) => {
+  const paths = omp(t);
+  const file = writeChat(join(paths.home, "profiles", "work", "agent"), { id: CHAT, cwd: PROJECT, title: "Save game design" });
+  const core = startCore(t, paths);
+  const put = (name, change) =>
+    writeFileSync(join(paths.home, "yan", "live", name), JSON.stringify({ v: 1, id: CHAT, file, pid: process.pid, at: Date.now(), turn: "idle", subs: 0, bg: [], ...change }));
+
+  core.send({ t: "hello", data: paths.data, lang: "en" });
+  core.send(live(file));
+  await core.model("open", (m) => m.status === "ready" && m.chats[CHAT]?.st === "idle");
+  put(`${CHAT}.json.1.tmp`, { ask: "Not finished" });
+  put(`${CHAT}.json`, { turn: "waiting", ask: "Browser or server?" });
+  const waiting = await core.model("question", (m) => m.need === CHAT);
+  assert.deepEqual([waiting.chats[CHAT].st, waiting.chats[CHAT].line], ["wait", { k: "ask", s: "Browser or server?" }]);
+  const { pid } = spawnSync(process.execPath, ["--version"]);
+  put(`${CHAT}.json`, { turn: "waiting", ask: "Left by a killed omp", pid });
+  await core.model("answered", (m) => m.chats[CHAT].st === "idle");
+  assert.equal(existsSync(join(paths.home, "yan", "live", `${CHAT}.json`)), false);
+  assert.equal(await core.stop(), 0);
+  assert.equal(core.errors(), "");
+});
+
+test("malformed records are left out and the rest is shown", async (t) => {
+  const paths = omp(t);
+  const agentDir = join(paths.home, "profiles", "work", "agent");
+  const file = writeChat(agentDir, { id: CHAT, cwd: PROJECT, title: "Save game design" });
+  writeChat(agentDir, { id: LOST, title: "Header without a folder" });
+  mkdirSync(paths.data);
+  writeFileSync(join(paths.data, "state.json"), JSON.stringify({ snooze: { [LOST]: null } }));
+  const core = startCore(t, paths);
+  const put = (name, change) =>
+    writeFileSync(join(paths.home, "yan", "live", name), JSON.stringify({ v: 1, id: CHAT, file, pid: process.pid, at: Date.now(), turn: "waiting", subs: 0, bg: [], ...change }));
+
+  core.send({ t: "hello", data: paths.data, lang: "en" });
+  core.send(live(file));
+  const ready = await core.model("ready", (m) => m.status === "ready" && m.chats[CHAT]?.st === "idle");
+  assert.equal(LOST in ready.chats, false);
+  const odd = [{ bg: {} }, { bg: undefined }, { bg: [null] }, { bg: [{ id: "1" }] }, { ask: 5 }, { err: {} }, { done: [] }, { title: 7 }, { file: 7 }, { at: "now" }, { subs: "2" }, { pid: null }];
+  for (const [i, change] of odd.entries()) {
+    // The folder lists it after the good one, so it would win if it counted.
+    put("odd.json", { ask: "From the odd file", ...change });
+    put(`${CHAT}.json`, { ask: `Question ${i}` });
+    await core.model(JSON.stringify(change), (m) => m.chats[CHAT].line?.s === `Question ${i}`);
+  }
+  assert.equal(await core.stop(), 0);
+  assert.equal(core.errors(), "");
+});
+
+// Two windows delete the same leftover at once, and Windows refuses one of them.
+test("a leftover live file that cannot be deleted yet does not stop the list", { skip: process.platform !== "win32" }, async (t) => {
+  const paths = omp(t);
+  const file = writeChat(join(paths.home, "profiles", "work", "agent"), { id: CHAT, cwd: PROJECT, title: "Save game design" });
+  const left = join(paths.home, "yan", "live", `${CHAT}.json`);
+  const { pid } = spawnSync(process.execPath, ["--version"]);
+  writeFileSync(left, JSON.stringify({ v: 1, id: CHAT, file, pid, at: Date.now(), turn: "waiting", ask: "Old", subs: 0, bg: [] }));
+  const holder = spawn("powershell", ["-NoProfile", "-Command", "$f = [IO.File]::Open($env:HELD, 'Open', 'Read', 'Read'); 'held'; [void][Console]::In.ReadLine(); $f.Close()"], {
+    env: { ...process.env, HELD: left },
+    stdio: ["pipe", "pipe", "inherit"],
+  });
+  await once(holder.stdout, "data");
+  const core = startCore(t, paths);
+  try {
+    core.send({ t: "hello", data: paths.data, lang: "en" });
+    core.send(live(file));
+    await core.model("the list", (m) => m.status === "ready" && m.chats[CHAT]?.st === "idle");
+    assert.equal(existsSync(left), true);
+  } finally {
+    holder.stdin.end("\n");
+    await once(holder, "exit");
+  }
+  const deadline = Date.now() + WAIT;
+  while (existsSync(left) && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.equal(existsSync(left), false);
+  assert.equal(await core.stop(), 0);
+  assert.equal(core.errors(), "");
+});
+
+test("a nearly full account warns once, also after a restart", async (t) => {
+  const paths = omp(t);
+  const db = new DatabaseSync(join(paths.home, "agent", "agent.db"));
+  db.exec("CREATE TABLE usage_history (id INTEGER PRIMARY KEY, recorded_at, provider, account_key, limit_id, window_label, used_fraction, resets_at)");
+  db.prepare("INSERT INTO usage_history (recorded_at, provider, account_key, limit_id, window_label, used_fraction, resets_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
+    .run(Date.now() - 60_000, "anthropic", "test-key", "anthropic:5h", "5h", 0.95, Date.now() + 60 * 60_000);
+  db.close();
+
+  const first = startCore(t, paths);
+  first.send({ t: "hello", data: paths.data, lang: "tr" });
+  const toast = await first.todo("toast");
+  assert.deepEqual([toast.level, toast.text], ["warn", "Claude: 5 saatlik limitin %95 kadarı doldu"]);
+  const model = await first.model("ready", (m) => m.status === "ready");
+  assert.deepEqual(model.accounts.map((a) => [a.id === model.acct, a.pct, a.level, "windowStart" in a]), [[true, 95, 2, false]]);
+  assert.equal(await first.stop(), 0);
+
+  const second = startCore(t, paths);
+  second.send({ t: "hello", data: paths.data, lang: "tr" });
+  await second.model("ready", (m) => m.status === "ready");
+  assert.equal(second.messages.some((message) => message.op === "toast"), false);
+  assert.equal(await second.stop(), 0);
+});

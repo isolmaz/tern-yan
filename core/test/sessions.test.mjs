@@ -1,0 +1,414 @@
+import assert from "node:assert/strict";
+import {
+	appendFileSync,
+	closeSync,
+	mkdirSync,
+	mkdtempSync,
+	openSync,
+	readFileSync,
+	renameSync,
+	rmSync,
+	utimesSync,
+	writeFileSync,
+	writeSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { test } from "node:test";
+import { currentAccounts } from "../model.mjs";
+import { folderKind, profileRoots, projectId, SessionIndex } from "../sessions.mjs";
+
+const MINUTE = 60_000;
+const DAY = 1440 * MINUTE;
+const NOW = Date.UTC(2026, 11, 20, 12);
+const CWD = "C:\\work\\app";
+
+function setup(t) {
+	const ompHome = mkdtempSync(join(tmpdir(), "oc-sessions-"));
+	t.after(() => rmSync(ompHome, { recursive: true, force: true }));
+	const cacheFile = join(ompHome, "data", "cache.json");
+	const chatFile = (id, agent = "agent") => join(ompHome, agent, "sessions", "-work-app", `2026-12-20_${id}.jsonl`);
+	return { ompHome, cacheFile, chatFile, index: new SessionIndex({ ompHome, cacheFile }) };
+}
+
+const line = (record) => `${JSON.stringify(record)}\n`;
+const stamp = (at) => new Date(at).toISOString();
+
+/** omp's title slot: always 256 bytes, so a long title is cut. */
+function slot(title) {
+	const record = { type: "title", v: 1, title, pad: "" };
+	while (Buffer.byteLength(JSON.stringify(record)) > 255) record.title = Array.from(record.title).slice(0, -1).join("");
+	record.pad = " ".repeat(255 - Buffer.byteLength(JSON.stringify(record)));
+	return line(record);
+}
+
+const header = (id, extra) =>
+	line({ type: "session", version: 3, id, timestamp: stamp(NOW - 60 * MINUTE), cwd: CWD, ...extra });
+
+const ask = (at, text = "hello") =>
+	line({ type: "message", timestamp: stamp(at), message: { role: "user", content: [{ type: "text", text }] } });
+
+const answer = (at, total, provider = "anthropic") =>
+	line({
+		type: "message",
+		timestamp: stamp(at),
+		message: { role: "assistant", content: [], provider, model: "m", usage: { cost: { total } }, stopReason: "stop" },
+	});
+
+function put(file, text, at) {
+	mkdirSync(dirname(file), { recursive: true });
+	writeFileSync(file, text);
+	utimesSync(file, at / 1000, at / 1000);
+}
+
+function add(file, text, at) {
+	appendFileSync(file, text);
+	utimesSync(file, at / 1000, at / 1000);
+}
+
+/** Replaces bytes in place, keeping the file's size and the given write time. */
+function overwrite(file, from, to, at) {
+	assert.equal(Buffer.byteLength(from), Buffer.byteLength(to));
+	const position = readFileSync(file).indexOf(from);
+	assert.ok(position >= 0);
+	const handle = openSync(file, "r+");
+	writeSync(handle, to, position);
+	closeSync(handle);
+	utimesSync(file, at / 1000, at / 1000);
+}
+
+const costs = (session) => session.spend.map((entry) => entry.cost);
+
+test("lists the chats of every profile that has an agent folder", async (t) => {
+	const { ompHome, index, chatFile } = setup(t);
+	mkdirSync(join(ompHome, "profiles", "empty"), { recursive: true });
+	const first = chatFile("a");
+	const second = chatFile("b", join("profiles", "team", "agent"));
+	put(first, slot("First") + header("a") + ask(NOW - 9 * MINUTE) + answer(NOW - 8 * MINUTE, 1), NOW);
+	put(second, slot("") + header("b"), NOW - 5 * MINUTE);
+
+	assert.deepEqual(
+		profileRoots(ompHome).map((root) => root.id),
+		["default", "team"],
+	);
+	assert.equal(await index.refresh(NOW), true);
+	assert.deepEqual(index.sessions.get("a"), {
+		id: "a",
+		file: first,
+		prof: "default",
+		cwd: CWD,
+		title: "First",
+		lastAt: NOW - 8 * MINUTE,
+		spend: [{ at: NOW - 8 * MINUTE, provider: "anthropic", cost: 1 }],
+	});
+	const untitled = index.sessions.get("b");
+	assert.equal(untitled.prof, "team");
+	assert.equal(untitled.title, null);
+	assert.equal(untitled.lastAt, NOW - 5 * MINUTE);
+	assert.equal(await index.refresh(NOW), false);
+});
+
+test("reads only appended bytes and waits for the rest of a half-written line", async (t) => {
+	const { index, chatFile } = setup(t);
+	const file = chatFile("a");
+	put(file, slot("A") + header("a") + answer(NOW - 9 * MINUTE, 1), NOW - 9 * MINUTE);
+	await index.refresh(NOW);
+
+	const last = answer(NOW - 7 * MINUTE, 3);
+	overwrite(file, '"total":1', '"total":7', NOW - 8 * MINUTE);
+	add(file, answer(NOW - 8 * MINUTE, 2) + last.slice(0, 60), NOW - 8 * MINUTE);
+	assert.equal(await index.refresh(NOW), true);
+	assert.deepEqual(costs(index.sessions.get("a")), [1, 2]);
+
+	add(file, last.slice(60), NOW - 7 * MINUTE);
+	assert.equal(await index.refresh(NOW), true);
+	assert.deepEqual(costs(index.sessions.get("a")), [1, 2, 3]);
+	assert.equal(index.sessions.get("a").lastAt, NOW - 7 * MINUTE);
+});
+
+test("does not open a file whose size and time are unchanged", async (t) => {
+	const { index, chatFile } = setup(t);
+	const file = chatFile("a");
+	put(file, slot("Old") + header("a") + answer(NOW - 9 * MINUTE, 1), NOW);
+	await index.refresh(NOW);
+	overwrite(file, '"Old"', '"New"', NOW);
+	assert.equal(await index.refresh(NOW), false);
+	assert.equal(index.sessions.get("a").title, "Old");
+});
+
+test("picks up a title rewritten at the head", async (t) => {
+	const { index, chatFile } = setup(t);
+	const file = chatFile("a");
+	put(file, slot("Before") + header("a") + ask(NOW - 9 * MINUTE), NOW - 9 * MINUTE);
+	await index.refresh(NOW);
+	overwrite(file, slot("Before"), slot("A longer title, ş"), NOW - 8 * MINUTE);
+	assert.equal(await index.refresh(NOW), true);
+	assert.equal(index.sessions.get("a").title, "A longer title, ş");
+});
+
+test("takes the title of a file without a title slot from its records", async (t) => {
+	const { index, chatFile } = setup(t);
+	const file = chatFile("a");
+	put(file, header("a", { title: "At start" }), NOW - 9 * MINUTE);
+	await index.refresh(NOW);
+	assert.equal(index.sessions.get("a").title, "At start");
+	add(file, line({ type: "title_change", timestamp: stamp(NOW), title: "Renamed" }), NOW);
+	await index.refresh(NOW);
+	assert.equal(index.sessions.get("a").title, "Renamed");
+});
+
+test("gives the whole title when the slot holds only its start", async (t) => {
+	const { index, chatFile } = setup(t);
+	const change = (title) => line({ type: "title_change", timestamp: stamp(NOW), title, source: "user" });
+	const titles = { quotes: '"ı" '.repeat(50).trim(), faces: "😀".repeat(200), plain: "x".repeat(300) };
+	for (const [id, title] of Object.entries(titles)) {
+		assert.ok(JSON.parse(slot(title)).title.length < title.length);
+		put(chatFile(id), slot(title) + header(id) + change(title), NOW - MINUTE);
+	}
+	put(chatFile("room"), slot("Same start") + header("room") + change("Same start, longer"), NOW - MINUTE);
+	await index.refresh(NOW);
+	for (const [id, title] of Object.entries(titles)) assert.equal(index.sessions.get(id).title, title, id);
+	assert.equal(index.sessions.get("room").title, "Same start", "a slot with room holds the whole title");
+
+	overwrite(chatFile("plain"), slot(titles.plain), slot("xxx"), NOW);
+	add(chatFile("plain"), change("xxx"), NOW);
+	await index.refresh(NOW);
+	assert.equal(index.sessions.get("plain").title, "xxx");
+});
+
+test("counts subagent files for their parent, not as chats", async (t) => {
+	const { index, chatFile } = setup(t);
+	const file = chatFile("a");
+	const folder = file.slice(0, -".jsonl".length);
+	put(file, slot("A") + header("a") + answer(NOW - 9 * MINUTE, 1), NOW - 9 * MINUTE);
+	put(join(folder, "One.jsonl"), slot("") + header("s1", { parentSession: "a" }) + answer(NOW - 8 * MINUTE, 2), NOW);
+	const deep = join(folder, "One", "Two.jsonl");
+	put(deep, slot("") + header("s2") + answer(NOW - 7 * MINUTE, 4), NOW);
+	put(join(folder, "changes.jsonl"), line({ type: "change", path: "x" }), NOW);
+	await index.refresh(NOW);
+	assert.deepEqual([...index.sessions.keys()], ["a"]);
+	assert.deepEqual(costs(index.sessions.get("a")).sort(), [1, 2, 4]);
+	assert.equal(index.sessions.get("a").lastAt, NOW - 7 * MINUTE);
+
+	add(deep, answer(NOW + MINUTE, 8), NOW + MINUTE);
+	assert.equal(await index.refresh(NOW + MINUTE), true);
+	assert.deepEqual(costs(index.sessions.get("a")).sort(), [1, 2, 4, 8]);
+	assert.equal(index.sessions.get("a").lastAt, NOW + MINUTE);
+});
+
+test("adds model_usage records, which do not count as activity", async (t) => {
+	const { index, chatFile } = setup(t);
+	const usage = { type: "model_usage", provider: "stencil", usage: { cost: { total: 0.5 } } };
+	put(
+		chatFile("a"),
+		slot("A") + header("a") + answer(NOW - 9 * MINUTE, 1) + line({ ...usage, timestamp: stamp(NOW - MINUTE) }),
+		NOW,
+	);
+	await index.refresh(NOW);
+	const session = index.sessions.get("a");
+	assert.deepEqual(
+		session.spend.map(({ provider, cost }) => [provider, cost]),
+		[
+			["anthropic", 1],
+			["stencil", 0.5],
+		],
+	);
+	assert.equal(session.lastAt, NOW - 9 * MINUTE);
+});
+
+test("a costlier background call to another provider does not change the profile's account", async (t) => {
+	const { ompHome, cacheFile, index, chatFile } = setup(t);
+	const usage = { type: "model_usage", purpose: "title", provider: "stencil", usage: { cost: { total: 5 } } };
+	const background = line({ ...usage, timestamp: stamp(NOW - MINUTE) });
+	put(chatFile("a"), slot("A") + header("a") + answer(NOW - 9 * MINUTE, 1) + background, NOW);
+	await index.refresh(NOW);
+	const recorded = {
+		accounts: [
+			{ id: "anthropic:1", seen: 9 },
+			{ id: "stencil:2", seen: 1 },
+		],
+		byProfile: new Map([
+			[
+				"default",
+				new Map([
+					["anthropic", "anthropic:1"],
+					["stencil", "stencil:2"],
+				]),
+			],
+		]),
+	};
+	assert.equal(currentAccounts(index.sessions, recorded, NOW).get("default"), "anthropic:1");
+
+	const restarted = new SessionIndex({ ompHome, cacheFile });
+	await restarted.refresh(NOW);
+	assert.equal(currentAccounts(restarted.sessions, recorded, NOW).get("default"), "anthropic:1", "the cache keeps the mark");
+});
+
+test("does not count the records a forked chat copied from its parent", async (t) => {
+	const { index, chatFile } = setup(t);
+	const copied = answer(NOW - 90 * MINUTE, 5);
+	const file = chatFile("b");
+	put(file, slot("B") + header("b", { parentSession: "a" }) + copied + answer(NOW - 9 * MINUTE, 1), NOW);
+	put(join(file.slice(0, -".jsonl".length), "One.jsonl"), slot("") + header("s") + copied, NOW);
+	await index.refresh(NOW);
+	assert.deepEqual(costs(index.sessions.get("b")), [1]);
+});
+
+test("an old chat gives its last message time, and later only its new spending", async (t) => {
+	const { index, chatFile } = setup(t);
+	const file = chatFile("a");
+	const filler = line({ type: "custom", data: "x".repeat(200_000) });
+	put(file, slot("A") + header("a") + answer(NOW - 40 * DAY, 9) + filler, NOW - 39 * DAY);
+	await index.refresh(NOW);
+	assert.equal(index.sessions.get("a").lastAt, NOW - 40 * DAY);
+	assert.deepEqual(index.sessions.get("a").spend, []);
+
+	add(file, answer(NOW, 2), NOW);
+	await index.refresh(NOW);
+	assert.equal(index.sessions.get("a").lastAt, NOW);
+	assert.deepEqual(costs(index.sessions.get("a")), [2]);
+});
+
+test("starts a file over when it shrank or was replaced", async (t) => {
+	const { index, chatFile } = setup(t);
+	const file = chatFile("a");
+	const start = slot("A") + header("a");
+	put(file, start + answer(NOW - 9 * MINUTE, 1) + answer(NOW - 8 * MINUTE, 2), NOW - 8 * MINUTE);
+	await index.refresh(NOW);
+
+	put(file, start + answer(NOW - 7 * MINUTE, 3), NOW - 7 * MINUTE);
+	await index.refresh(NOW);
+	assert.deepEqual(costs(index.sessions.get("a")), [3]);
+
+	put(`${file}.new`, start + [4, 5, 6].map((cost) => answer(NOW - 6 * MINUTE, cost)).join(""), NOW - 6 * MINUTE);
+	renameSync(`${file}.new`, file);
+	await index.refresh(NOW);
+	assert.deepEqual(costs(index.sessions.get("a")), [4, 5, 6]);
+});
+
+test("a restart continues from the cache, which holds no message text", async (t) => {
+	const { ompHome, cacheFile, index, chatFile } = setup(t);
+	const file = chatFile("a");
+	put(file, slot("A") + header("a") + ask(NOW - 9 * MINUTE, "private words") + answer(NOW - 8 * MINUTE, 1), NOW);
+	await index.refresh(NOW);
+	assert.ok(!readFileSync(cacheFile, "utf8").includes("private words"));
+
+	overwrite(file, '"total":1', '"total":7', NOW);
+	const restarted = new SessionIndex({ ompHome, cacheFile });
+	assert.equal(await restarted.refresh(NOW), true);
+	assert.deepEqual(restarted.sessions, index.sessions);
+
+	add(file, answer(NOW, 2), NOW + MINUTE);
+	await restarted.refresh(NOW + MINUTE);
+	assert.deepEqual(costs(restarted.sessions.get("a")), [1, 2]);
+});
+
+test("rebuilds from the session files when the cache is damaged", async (t) => {
+	const { cacheFile, index, chatFile } = setup(t);
+	put(chatFile("a"), slot("A") + header("a"), NOW);
+	put(cacheFile, '{"v":1,"chats":[', NOW);
+	await index.refresh(NOW);
+	assert.equal(index.sessions.get("a").title, "A");
+});
+
+test("a chat copied to another profile stays when one of the two files goes", async (t) => {
+	const { index, chatFile } = setup(t);
+	const files = [chatFile("a"), chatFile("a", "profiles/team/agent")];
+	for (const file of files) put(file, slot("A") + header("a"), NOW);
+	await index.refresh(NOW);
+	const shown = index.sessions.get("a").file;
+	const other = files.find((file) => file !== shown);
+
+	rmSync(shown);
+	assert.equal(await index.refresh(NOW), true);
+	assert.equal(index.sessions.get("a")?.file, other);
+	rmSync(other);
+	assert.equal(await index.refresh(NOW), true);
+	assert.equal(index.sessions.size, 0);
+});
+
+test("drops a chat whose file is gone and skips files that are not chats", async (t) => {
+	const { index, chatFile } = setup(t);
+	put(chatFile("a"), slot("A") + header("a"), NOW);
+	put(chatFile("junk"), "not json\n", NOW);
+	put(chatFile("starting"), slot("Soon").slice(0, 100), NOW - MINUTE);
+	await index.refresh(NOW);
+	assert.deepEqual([...index.sessions.keys()], ["a"]);
+
+	rmSync(chatFile("a"));
+	put(chatFile("starting"), slot("Soon") + header("starting"), NOW);
+	assert.equal(await index.refresh(NOW), true);
+	assert.deepEqual([...index.sessions.keys()], ["starting"]);
+});
+
+test("a header without a text id and folder is not a chat", async (t) => {
+	const { index, chatFile } = setup(t);
+	put(chatFile("a"), slot("A") + header("a"), NOW);
+	for (const [name, extra] of Object.entries({ none: { cwd: undefined }, number: { cwd: 5 }, list: { cwd: [CWD] }, noId: { id: undefined }, oddId: { id: 7 } })) {
+		put(chatFile(name), slot(name) + header(name, extra) + ask(NOW), NOW);
+	}
+	await index.refresh(NOW);
+	assert.deepEqual([...index.sessions.keys()], ["a"]);
+	put(chatFile("none"), slot("Whole now") + header("none"), NOW + MINUTE);
+	await index.refresh(NOW);
+	assert.deepEqual([...index.sessions.keys()], ["a", "none"]);
+});
+
+test("sorts folders into project, no project and missing", () => {
+	const where = { home: "C:\\Users\\me", exists: (path) => !path.includes("gone") };
+	const kinds = {
+		"C:\\Users\\me": "loose",
+		"c:/users/ME/": "loose",
+		"C:\\Users\\me\\Desktop": "loose",
+		"C:\\Users\\me\\Documents": "loose",
+		"C:\\Users\\me\\Downloads": "loose",
+		"C:\\Users\\me\\AppData\\Local\\Temp\\gone": "loose",
+		"D:\\tmp": "loose",
+		"C:\\Users\\me\\Desktop\\app": "project",
+		"C:\\work\\template": "project",
+		"C:\\work\\gone": "missing",
+	};
+	for (const [cwd, kind] of Object.entries(kinds)) assert.equal(folderKind(cwd, where), kind, cwd);
+});
+
+test("gives one id to every spelling of a folder", () => {
+	assert.equal(projectId("C:/Work/App/"), "c:\\work\\app");
+	assert.equal(projectId("c:\\work\\app"), "c:\\work\\app");
+	assert.equal(projectId("D:\\"), "d:\\");
+});
+
+test("keeps the spending of a whole month, the longest limit window", async (t) => {
+	const { index, chatFile } = setup(t);
+	put(chatFile("a"), slot("A") + header("a") + answer(NOW - 40 * DAY, 9) + answer(NOW - 30 * DAY, 4) + answer(NOW, 1), NOW);
+	await index.refresh(NOW);
+	assert.deepEqual(costs(index.sessions.get("a")), [4, 1]);
+});
+
+test("a title that is not text is passed over", async (t) => {
+	const { index, chatFile } = setup(t);
+	const odd = { text: "Odd" };
+	put(chatFile("a"), line({ type: "title", v: 1, title: odd }) + header("a", { title: "Header" }), NOW);
+	put(chatFile("b"), header("b", { title: odd }) + line({ type: "title_change", title: "Changed" }), NOW);
+	put(chatFile("c"), header("c", { title: odd }) + line({ type: "title_change", title: odd }), NOW);
+	await index.refresh(NOW);
+	assert.deepEqual(["a", "b", "c"].map((id) => index.sessions.get(id).title), ["Header", "Changed", null]);
+});
+
+test("a chat whose id could name another file is left out", async (t) => {
+	const { index, chatFile } = setup(t);
+	const ids = ["../../agent/models", "..\\models", "a:b", "", undefined];
+	for (const [i, id] of ids.entries()) put(chatFile(`odd${i}`), slot("Odd") + header(id), NOW);
+	put(chatFile("a"), slot("A") + header("a"), NOW);
+	await index.refresh(NOW);
+	assert.deepEqual([...index.sessions.keys()], ["a"]);
+});
+
+test("a foreign .jsonl in a chat's folder does not stop the list", async (t) => {
+	const { index, chatFile } = setup(t);
+	put(chatFile("a"), slot("A") + header("a") + answer(NOW, 1), NOW);
+	put(join(chatFile("a").slice(0, -".jsonl".length), "export.jsonl"), line({ type: "message", user: "U1", text: "hi" }), NOW);
+	put(chatFile("b"), slot("B") + header("b"), NOW);
+	await index.refresh(NOW);
+	assert.deepEqual([...index.sessions.keys()].sort(), ["a", "b"]);
+	assert.deepEqual(costs(index.sessions.get("a")), [1]);
+});

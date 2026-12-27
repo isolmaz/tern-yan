@@ -1,0 +1,794 @@
+-- Adapter between this Tern window and the Node core (core/main.mjs): window state goes out as `live`, the core's
+-- `do` messages become Tern calls, its models go to the sidebar bundle. styles/chrome.css hides Tern's own list only
+-- while the bundle's root is drawn, so unmounting or a failed bundle brings that list back.
+
+local MOUNT = "sidebar"
+local ACTION = "plugin." .. tern.plugin.id .. "."
+local SOON_MS, LATER_MS, REREAD_MS = 50, 500, 5000
+local RETRY_MS = { 1000, 3000, 10000 }
+local FAILURES_MS = 60000
+
+tern.i18n.load({
+	en = {
+		cmd = {
+			next = "Next waiting chat",
+			search = "Search chats",
+			attention = "Chats that need attention",
+			settings = "Sidebar settings",
+			new = "New chat",
+			native = "Switch between chats and Tern’s own list",
+		},
+		back = "Back to our list",
+		back_how = "{keys} brings the chat list back.",
+		native = "Tern’s own list is showing",
+		core_down = "The chat list stopped working",
+		stopped = "The chat list stopped. Tern’s own list is back.",
+		side_only = "The chat list needs vertical tabs",
+		locked = "This session is locked",
+		locked_how = "Unlock the session to close its tabs.",
+		unsaved = "This tab has unsaved changes",
+		unsaved_how = "Save or revert them, then close it again.",
+		no_folder = "This folder does not exist",
+	},
+	tr = {
+		cmd = {
+			next = "Sonraki bekleyen sohbet",
+			search = "Sohbetlerde ara",
+			attention = "İlgi bekleyen sohbetler",
+			settings = "Çubuk ayarları",
+			new = "Yeni sohbet",
+			native = "Sohbetler ve Tern’in kendi listesi arasında geç",
+		},
+		back = "Bizim listeye dön",
+		back_how = "{keys} sohbet listesini geri getirir.",
+		native = "Tern’in kendi listesi açık",
+		core_down = "Sohbet listesi çalışmayı durdurdu",
+		stopped = "Sohbet listesi durdu. Tern’in kendi listesi geri geldi.",
+		side_only = "Sohbet listesi için sekmeler yanda olmalı",
+		locked = "Bu oturum kilitli",
+		locked_how = "Sekmelerini kapatmak için oturumun kilidini aç.",
+		unsaved = "Bu sekmede kaydedilmemiş değişiklik var",
+		unsaved_how = "Kaydet ya da geri al, sonra yeniden kapat.",
+		no_folder = "Böyle bir klasör yok",
+	},
+})
+local t = tern.i18n.t
+
+local KEYS_OF = {
+	new_tab = "tab",
+	rename_tab = "ternRename",
+	copy_session_link = "link",
+	close_tab = "close",
+	[ACTION .. "next"] = "next",
+	[ACTION .. "search"] = "search",
+	[ACTION .. "attention"] = "bell",
+	[ACTION .. "new"] = "new",
+	[ACTION .. "settings"] = "settings",
+	[ACTION .. "native"] = "native",
+}
+local MAC = tern.runtime.os == "macos"
+local KEY_WORDS = {
+	ctrl = if MAC then "⌃" else "Ctrl",
+	alt = if MAC then "⌥" else "Alt",
+	shift = "⇧",
+	cmd = if MAC then "⌘" elseif tern.runtime.os == "linux" then "Super" else "Win",
+	up = "↑",
+	down = "↓",
+	left = "←",
+	right = "→",
+}
+
+local child: Child? = nil
+local retry: TimerHandle? = nil
+local failures: { number } = {}
+local fresh = false -- no model has come from the running core yet
+
+local mounted = false
+local broken = false -- the bundle failed; only the user mounts it again
+local chosen: boolean? = nil -- true: the user asked this window for Tern's own list, false: for ours
+local model: any = nil
+local cue: { n: number, name: string }? = nil
+local cues = 0
+
+local vertical = true
+local lastLive = ""
+local keys: { [string]: { string } } = {} -- the chords in effect, by the bundle's name for the command
+local lastKeys = ""
+local pending: TimerHandle? = nil
+local due = 0
+local agentAt: { [number]: any } = {} -- pane -> its row in the last `live`
+local titled: { [number]: string } = {} -- tab -> the name `open` gave it, until omp titles it
+
+local function lang(): string
+	return if string.sub(tern.i18n.locale(), 1, 2) == "tr" then "tr" else "en"
+end
+
+-- Setting names are not part of the plugin API, so an unknown one reads as unset.
+local function pref(cx: WindowCx, key: string): any
+	local ok, value = pcall(function()
+		return cx.settings:get(key)
+	end)
+	return if ok and value ~= tern.json.null and value ~= "" then value else nil
+end
+
+local function lowerPref(cx: WindowCx, key: string): string
+	return string.lower(tostring(pref(cx, key) or ""))
+end
+
+-- False when no core takes it: the child may have ended before its `exit` arrives.
+local function write(line: string): boolean
+	local to = child
+	return to ~= nil and (pcall(function()
+		to:write(line .. "\n")
+	end))
+end
+
+local function send(message: any): boolean
+	return child ~= nil and write(tern.json.encode(message))
+end
+
+local function act(action: string, ...: string): boolean
+	return send({ t = "ui", a = action, v = tern.json.array({ ... }) })
+end
+
+local function readLive(cx: WindowCx): any
+	local locked, remote = {}, {}
+	for _, session in cx.session:sessions() do
+		locked[session.id] = session.locked
+	end
+	for _, host in cx.hosts:list() do
+		if host.kind == "remote" then
+			for _, session in host.sessions do
+				remote[session] = true
+			end
+		end
+	end
+
+	local tabs, rowOf = tern.json.array({}), {}
+	for _, tab in cx.session:tabs() do
+		local row = {
+			id = tab.id,
+			pos = tab.position,
+			name = tab.name,
+			title = tab.title,
+			cwd = tab.cwd,
+			program = tab.program,
+			color = tab.color,
+			panes = tab.panes,
+			busy = false,
+			locked = locked[tab.session] == true,
+			remote = remote[tab.session],
+		}
+		rowOf[tab.id] = row
+		table.insert(tabs, row)
+	end
+
+	-- Tern has no "window is active" call. It leaves an alert on the focused pane only while nobody is looking at it.
+	local here, focused, active = cx.session:focused(), nil, true
+	-- `tab.busy` counts the shell command an idle omp chat runs as, so only panes without a live agent count.
+	local tabOf, busyIn = {}, {}
+	for _, pane in cx.session:panes() do
+		tabOf[pane.pane] = pane.tab
+		if pane.busy and pane.tab then
+			busyIn[pane.pane] = rowOf[pane.tab]
+		end
+		if pane.pane == here then
+			focused, active = pane.tab, not pane.alert
+		end
+	end
+
+	local agents = tern.json.array({})
+	agentAt = {}
+	for _, agent in cx.agents:list() do
+		local tab = tabOf[agent.pane]
+		local tabRow = if tab then rowOf[tab] else nil
+		local file = if tabRow and tabRow.remote then nil else agent.omp_session_file
+		local row = {
+			pane = agent.pane,
+			tab = tab,
+			state = agent.state,
+			file = file,
+			cwd = agent.cwd,
+		}
+		agentAt[agent.pane] = row
+		table.insert(agents, row)
+		if agent.state ~= "exited" then
+			busyIn[agent.pane] = nil
+		end
+		if tabRow and file and titled[tab] then
+			if tabRow.name == titled[tab] then
+				cx.layout:name_tab(tab, nil)
+				tabRow.name = nil
+			end
+			titled[tab] = nil
+		end
+	end
+	for _, row in busyIn do
+		row.busy = true
+	end
+
+	return {
+		t = "live",
+		lang = lang(),
+		motion = lowerPref(cx, "reduce_motion") ~= "on",
+		confirmClose = lowerPref(cx, "confirm_close"),
+		focused = focused,
+		focusedPane = here,
+		active = active,
+		tabs = tabs,
+		agents = agents,
+		tern = {
+			theme = pref(cx, if lowerPref(cx, "theme") == "light" then "theme_light" else "theme_dark"),
+			font = pref(cx, "ui_font") or "Geist",
+			size = pref(cx, "ui_font_size"),
+			width = pref(cx, "tabs_width"),
+			hides = pref(cx, "tabs_autohide"),
+		},
+	}
+end
+
+-- "ctrl+alt+shift+c" as Tern's own menus write it.
+local function spelled(chord: string): string
+	local words = {}
+	for word in string.gmatch(chord, "[^+]+") do
+		table.insert(words, KEY_WORDS[word] or (string.upper(string.sub(word, 1, 1)) .. string.sub(word, 2)))
+	end
+	return table.concat(words, if MAC then "" else " ")
+end
+
+-- A chord that can type a character is named last: Ctrl+Alt is AltGr on many PC keyboards, on a Mac Option alone types.
+local function chordRank(chord: string): number
+	local types = if MAC
+		then string.find(chord, "^alt%+")
+		else string.find(chord, "^ctrl%+alt%+") and not string.find(chord, "shift", 1, true)
+	return if types then 1 else 0
+end
+
+local function readKeys(cx: WindowCx)
+	local chords = {}
+	for chord, actions in cx.actions:keys() do
+		for _, action in actions do
+			local name = KEYS_OF[action]
+			if name then
+				chords[name] = chords[name] or {}
+				table.insert(chords[name], chord)
+			end
+		end
+	end
+	-- The list binds these two itself; the bundle cannot ask for the system.
+	keys = { move = { spelled("alt+up"), spelled("alt+down") } }
+	for name, list in chords do
+		table.sort(list, function(a, b)
+			local x, y = chordRank(a), chordRank(b)
+			return if x == y then a < b else x < y
+		end)
+		keys[name] = {}
+		for _, chord in list do
+			table.insert(keys[name], spelled(chord))
+		end
+	end
+end
+
+local function backHow(): string?
+	return keys.native and t("back_how", { keys = keys.native[1] })
+end
+
+local function look(cx: WindowCx)
+	local side = lowerPref(cx, "tabs") == "vertical"
+	if side ~= vertical then
+		vertical = side
+		tern.chrome.refresh()
+	end
+end
+
+local function sendLive(cx: WindowCx, always: boolean)
+	look(cx)
+	if not child then
+		return
+	end
+	local line = tern.json.encode(readLive(cx))
+	if always or line ~= lastLive then
+		lastLive = line
+		write(line)
+	end
+end
+
+local function schedule(ms: number)
+	local at = tern.now() + ms
+	if pending then
+		if due <= at then
+			return
+		end
+		pending:cancel()
+	end
+	due = at
+	pending = tern.timer(ms, function(cx)
+		pending = nil
+		sendLive(cx :: WindowCx, false)
+	end)
+end
+
+local function hideChats(): boolean
+	if not mounted then
+		return false
+	end
+	mounted = false
+	tern.ui.unmount(MOUNT)
+	tern.chrome.refresh()
+	return true
+end
+
+local function showNative(cx: WindowCx, level: ToastLevel, why: string)
+	if hideChats() and vertical then
+		cx:toast(level, why, backHow())
+	end
+end
+
+local function nextModel(): any
+	local m = model or { rev = 0, status = "loading", lang = lang() }
+	m.cue = cue
+	m.keys = keys
+	return m
+end
+
+local function push()
+	if mounted then
+		-- Raises when the mount is gone and its `closed` has not arrived yet.
+		pcall(tern.ui.update, MOUNT, nextModel())
+	end
+end
+
+-- Tern has no event for settings, keys, tab names, colors, locks and order.
+local function reread(cx: WindowCx?)
+	tern.timer(REREAD_MS, reread)
+	readKeys(cx :: WindowCx)
+	local line = tern.json.encode(keys)
+	if line ~= lastKeys then
+		lastKeys = line
+		push()
+	end
+	sendLive(cx :: WindowCx, true)
+end
+
+local onEvent: (ev: any, cx: WindowCx) -> ()
+
+local function showChats()
+	if mounted then
+		return
+	end
+	-- The bundle acts when `cue.n` changes, so a new mount starts without one.
+	cue = nil
+	local ok, err = pcall(tern.ui.mount, MOUNT, {
+		ui = "sidebar",
+		slot = "sidebar.panel",
+		model = nextModel(),
+		event = function(ev, cx)
+			onEvent(ev, cx)
+		end,
+		closed = function(reason, _, cx)
+			mounted, broken = false, true
+			tern.log.warn("sidebar closed:", reason)
+			tern.chrome.refresh()
+			if vertical then
+				cx:toast("warning", t("stopped"), backHow())
+			end
+		end,
+	})
+	mounted, broken = ok, not ok
+	if not ok then
+		tern.log.warn("sidebar did not mount:", err)
+	end
+	tern.chrome.refresh()
+end
+
+local function onModel(m: any)
+	model = m
+	if fresh then
+		fresh = false
+		local native = chosen
+		if native == nil then
+			native = m.opts ~= nil and m.opts.native == true
+		end
+		if native then
+			hideChats()
+		elseif not broken then
+			showChats()
+		end
+	end
+	push()
+end
+
+local LATER = {} -- an op's result when it answers by itself
+
+local function answer(id: number?, ok: boolean, value: any?)
+	if id ~= nil then
+		send({ t = "done", id = id, ok = ok, value = value })
+	end
+end
+
+local function findTab(cx: WindowCx, id: number): TabInfo
+	for _, tab in cx.session:tabs() do
+		if tab.id == id then
+			return tab
+		end
+	end
+	error("gone", 0)
+end
+
+local function sessionOf(cx: WindowCx, tab: TabInfo): SessionInfo
+	for _, session in cx.session:sessions() do
+		if session.id == tab.session then
+			return session
+		end
+	end
+	error("gone", 0)
+end
+
+-- Focuses `pane` while it is in the tab, else the pane the tab was left on.
+local function focusTab(cx: WindowCx, id: number, pane: number?)
+	local tab = findTab(cx, id)
+	if not sessionOf(cx, tab).current then
+		cx.sessions:switch(tab.session)
+	end
+	cx.layout:focus(if pane and cx.session:tab_of(pane) == id then pane else tab.pane)
+end
+
+local EDITED: { [string]: boolean } = { file = true, notebook = true, database = true }
+
+-- Whether a pane holds edits that are not saved. A failing read raises, so the tab stays open.
+local function unsaved(cx: WindowCx, pane: PaneInfo): boolean
+	if not EDITED[pane.kind or ""] then
+		return false
+	end
+	local block = cx.session:read(pane.pane, { lines = 1 })
+	return type(block) == "table" and block.dirty == true
+end
+
+-- One word of a command line for the shell Tern starts panes with (on Windows PowerShell unless the user picked one).
+local function quote(word: string, shell: string): string
+	local posix = tern.runtime.os ~= "windows"
+		or string.find(shell, "bash", 1, true) ~= nil
+		or string.find(shell, "zsh", 1, true) ~= nil
+	if string.find(word, if posix then "^[%w_%-%.:/]+$" else "^[%w_%-%.:/\\]+$") then
+		return word
+	elseif posix then
+		return "'" .. string.gsub(word, "'", "'\\''") .. "'"
+	elseif string.find(shell, "cmd", 1, true) then
+		return '"' .. word .. '"'
+	end
+	-- PowerShell takes five characters as a single quote; doubling keeps each one.
+	return "'" .. string.gsub(string.gsub(word, "'", "''"), "\226\128[\152-\155]", "%0%0") .. "'"
+end
+
+local function pickFolder(cx: WindowCx, id: number?, title: string, start: string?)
+	cx:prompt({ value = start, placeholder = title, icon = "folder-open", action = title }):next(function(text, _, later)
+		if text == nil then
+			answer(id, true, tern.json.null)
+			return
+		end
+		-- Explorer's "Copy as path" wraps the path in quotes.
+		local path = string.match(text, '^%s*"?(.-)"?%s*$') or ""
+		local absolute = string.find(path, "^%a:[\\/]") or string.find(path, "^[\\/]")
+		if absolute and pcall(tern.fs.list, path) then
+			answer(id, true, path)
+		else
+			local now = later :: WindowCx
+			now:toast("warning", t("no_folder"), path)
+			pickFolder(now, id, title, text)
+		end
+	end)
+end
+
+local TOAST: { [string]: ToastLevel } = { info = "info", warn = "warning", error = "error" }
+
+local ops: { [string]: (cx: WindowCx, d: any) -> any } = {
+	focusTab = function(cx, d)
+		focusTab(cx, d.tab, d.pane)
+	end,
+	open = function(cx, d)
+		-- A new tab starts on the shown session's machine; chats live on this one.
+		if cx.hosts:current().kind ~= "local" then
+			cx.hosts:switch("local")
+		end
+		local shell, words = lowerPref(cx, "shell"), {}
+		for i, word in d.argv do
+			words[i] = quote(word, shell)
+		end
+		local name = if d.title ~= "" then d.title else nil
+		local tab, err = cx.layout:tab({ cwd = d.cwd, name = name, launch = { command = table.concat(words, " ") } })
+		if not tab then
+			error(err or "not started", 0)
+		end
+		titled[tab] = name
+		return tab
+	end,
+	closeTab = function(cx, d)
+		local tab = findTab(cx, d.tab)
+		-- cx.layout:close ignores the lock.
+		if sessionOf(cx, tab).locked then
+			cx:toast("info", t("locked"), t("locked_how"))
+			error("locked", 0)
+		end
+		local panes = {}
+		for _, pane in cx.session:panes() do
+			if pane.tab == tab.id then
+				-- Closing drops unsaved edits without a question, and so does Tern's close_tab for a file.
+				if unsaved(cx, pane) then
+					focusTab(cx, tab.id, pane.pane)
+					cx:toast("warning", t("unsaved"), t("unsaved_how"))
+					error("unsaved", 0)
+				end
+				table.insert(panes, pane.pane)
+			end
+		end
+		for _, pane in panes do
+			cx.layout:close(pane)
+		end
+	end,
+	renameTab = function(cx, d)
+		cx.layout:name_tab(findTab(cx, d.tab).id, if d.name ~= "" then d.name else nil)
+		titled[d.tab] = nil
+	end,
+	colorTab = function(cx, d)
+		cx.layout:color_tab(findTab(cx, d.tab).id, d.color)
+	end,
+	-- Tern locks sessions, not single tabs.
+	lockTab = function(cx, d)
+		local session = findTab(cx, d.tab).session
+		if d.on then
+			cx.sessions:lock(session)
+		else
+			cx.sessions:unlock(session)
+		end
+	end,
+	arrange = function(cx, d)
+		local home, groups = {}, {}
+		for _, tab in cx.session:tabs() do
+			home[tab.id] = tab.session
+		end
+		for _, id in d.tabs do
+			local session = home[id]
+			if session then
+				groups[session] = groups[session] or {}
+				table.insert(groups[session], { tab = id, blocks = {} })
+			end
+		end
+		if next(groups) == nil then
+			error("gone", 0)
+		end
+		for session, tabs in groups do
+			local done, err = cx.layout:arrange({ session = session, tabs = tabs, rest = "keep" })
+			if not done then
+				error(err or "refused", 0)
+			end
+		end
+	end,
+	command = function(cx, d)
+		if d.tab ~= nil then
+			focusTab(cx, d.tab, d.pane)
+		end
+		cx:action(d.name)
+	end,
+	autohide = function(cx, d)
+		cx.settings:set("tabs_autohide", d.on)
+	end,
+	copy = function(cx, d)
+		cx:copy(d.text)
+	end,
+	pickFolder = function(cx, d)
+		pickFolder(cx, d.id, d.title, d.start)
+		return LATER
+	end,
+	toast = function(cx, d)
+		cx:toast(TOAST[d.level] or "info", d.text, d.sub)
+	end,
+	native = function(cx, d)
+		chosen = d.on == true
+		if chosen then
+			showNative(cx, "info", t("native"))
+		else
+			showChats()
+		end
+	end,
+}
+
+local function perform(cx: WindowCx, d: any)
+	local op = ops[d.op]
+	if not op then
+		answer(d.id, false)
+		return
+	end
+	local ok, value = pcall(op, cx, d)
+	if not ok then
+		tern.log.warn(d.op, "failed:", value)
+		answer(d.id, false)
+	elseif value ~= LATER then
+		answer(d.id, true, value)
+	end
+	schedule(SOON_MS)
+end
+
+local function onLine(line: string, cx: WindowCx?)
+	local ok, message = pcall(tern.json.decode, line)
+	if not ok or type(message) ~= "table" then
+		return
+	end
+	if message.t == "model" and type(message.m) == "table" then
+		onModel(message.m)
+	elseif message.t == "do" then
+		perform(cx :: WindowCx, message)
+	end
+end
+
+local start: () -> ()
+
+local function onExit(cx: WindowCx)
+	child = nil
+	local now, recent = tern.now(), {}
+	for _, at in failures do
+		if now - at < FAILURES_MS then
+			table.insert(recent, at)
+		end
+	end
+	table.insert(recent, now)
+	failures = recent
+	-- Each retry's first model brings our list back, so every further end has to hide it again.
+	if #recent >= #RETRY_MS then
+		showNative(cx, "warning", t("stopped"))
+	end
+	if RETRY_MS[#recent] then
+		retry = tern.timer(RETRY_MS[#recent], start)
+	end
+end
+
+function start()
+	if retry then
+		retry:cancel()
+		retry = nil
+	end
+	if child then
+		return
+	end
+	-- The data folder as working directory: Windows cannot replace a folder a process runs in.
+	local ok, started = pcall(tern.process.spawn, { "node", tern.plugin.dir .. "/core/main.mjs" }, {
+		cwd = tern.plugin.data,
+		stdout = onLine,
+		exit = function(result, cx)
+			tern.log.warn("core ended with status", result.status)
+			onExit(cx :: WindowCx)
+		end,
+	})
+	if not ok then
+		tern.log.warn("core did not start:", started)
+		tern.timer(0, function(cx)
+			onExit(cx :: WindowCx)
+		end)
+		return
+	end
+	child, fresh, lastLive = started, true, ""
+	send({ t = "hello", data = tern.plugin.data, lang = lang() })
+	if chosen ~= nil then
+		act("native", if chosen then "1" else "0")
+	end
+	schedule(0)
+end
+
+-- Remembers the user's pick, tells the core and starts it again when it had given up.
+local function choose(cx: WindowCx, native: boolean)
+	chosen = native
+	if native then
+		showNative(cx, "info", t("native"))
+	else
+		showChats()
+	end
+	if child then
+		act("native", if native then "1" else "0")
+	elseif not native then
+		failures = {}
+		start()
+	end
+end
+
+function onEvent(ev, cx)
+	act(ev.ev, table.unpack(string.split(tostring(ev.value or ""), "\t")))
+end
+
+local function toPanel(name: string): (cx: WindowCx) -> ()
+	return function(cx)
+		if lowerPref(cx, "tabs") ~= "vertical" then
+			cx:toast("info", t("side_only"))
+			return
+		end
+		if not mounted then
+			choose(cx, false)
+		end
+		-- That view closes the search, and the bundle may not send while it takes a model.
+		if name == "bell" then
+			act("search", "")
+		end
+		cues += 1
+		cue = { n = cues, name = name }
+		push()
+	end
+end
+
+local function toCore(action: string, ...: string): (cx: WindowCx) -> ()
+	local args = { ... }
+	return function(cx)
+		if not act(action, table.unpack(args)) then
+			cx:toast("warning", t("core_down"), if mounted then nil else backHow())
+		end
+	end
+end
+
+local COMMANDS = {
+	{ id = "next", icon = "bell", keys = { "ctrl+alt+j", "alt+shift+j" }, run = toCore("next") },
+	{ id = "search", icon = "search", keys = { "ctrl+alt+k", "alt+shift+k" }, run = toPanel("search") },
+	{ id = "attention", icon = "inbox", keys = { "ctrl+alt+b", "alt+shift+b" }, run = toPanel("bell") },
+	{ id = "settings", icon = "sliders", keys = { "ctrl+alt+o", "alt+shift+o" }, run = toPanel("settings") },
+	{ id = "new", icon = "plus", keys = { "ctrl+alt+n", "alt+shift+n" }, run = toCore("new", "", "") },
+	{
+		id = "native",
+		icon = "swap",
+		keys = { "ctrl+alt+l", "alt+shift+m" },
+		run = function(cx: WindowCx)
+			choose(cx, mounted)
+		end,
+	},
+}
+
+local function register()
+	for _, command in COMMANDS do
+		tern.command({
+			id = command.id,
+			title = t("cmd." .. command.id),
+			icon = command.icon,
+			keys = command.keys,
+			run = command.run,
+		})
+	end
+end
+
+-- The way back while Tern's own list shows, in the widget bar's "Plugin segments".
+tern.chrome.status(function()
+	if mounted or not vertical then
+		return nil
+	end
+	return { { text = t("back"), icon = "message", tone = "accent", command = ACTION .. "native" } }
+end)
+
+for _, name in
+	{ "window_start", "focus", "tab_created", "tab_closed", "pane_created", "pane_closed", "agent_state", "session_ended" }
+do
+	tern.on(name, function()
+		schedule(SOON_MS)
+	end)
+end
+-- Programs can retitle themselves many times a second.
+for _, name in { "title", "cwd", "command_started", "command_finished" } do
+	tern.on(name, function()
+		schedule(LATER_MS)
+	end)
+end
+tern.on("agent_finished", function(ev, cx)
+	local was = agentAt[ev.pane] -- a closed agent has already left the list
+	sendLive(cx, false)
+	local agent = agentAt[ev.pane] or was or {}
+	send({ t = "finished", tab = agent.tab, file = agent.file, result = ev.result })
+end)
+tern.on("locale", function()
+	register()
+	tern.chrome.refresh()
+	schedule(SOON_MS)
+end)
+-- At the end of its input the core saves what is pending and quits; a kill would lose the last change.
+tern.on("unload", function()
+	if child then
+		child:close_stdin()
+	end
+end)
+
+register()
+showChats()
+start()
+tern.timer(SOON_MS, reread)

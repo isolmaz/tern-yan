@@ -1,0 +1,899 @@
+.oc-list {
+	position: relative;
+	display: flex;
+	flex: 1 1 auto;
+	flex-direction: column;
+	min-height: 0;
+}
+
+.oc-nav {
+	display: flex;
+	flex: none;
+	gap: 4px;
+	padding: 10px 10px 8px;
+}
+
+.oc-newc {
+	display: flex;
+	flex: 1;
+	min-width: 0;
+	height: 34px;
+	border-radius: 9px;
+	background: var(--fill-2);
+	transition: background 0.12s;
+}
+
+.oc-newc:hover,
+.oc-newc.oc-open {
+	background: var(--fill-3);
+}
+
+.oc-mk {
+	display: flex;
+	flex: 1;
+	align-items: center;
+	gap: 9px;
+	min-width: 0;
+	padding-left: 10px;
+	border-radius: 9px;
+	font-weight: 500;
+	white-space: nowrap;
+}
+
+.oc-mk > span {
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.oc-mk > .oc-ico {
+	flex: none;
+	color: var(--accent);
+	transition: transform 0.25s var(--out);
+}
+
+.oc-mk:hover > .oc-ico {
+	transform: rotate(-8deg) scale(1.08);
+}
+
+.oc-mk:active > .oc-ico {
+	transform: scale(0.88);
+}
+
+.oc-as {
+	display: flex;
+	flex: 0 1 auto;
+	align-items: center;
+	gap: 4px;
+	min-width: 0;
+	max-width: 50%;
+	padding: 0 9px 0 10px;
+	border-radius: 9px;
+	font-size: 12px;
+	color: var(--oc-3);
+	transition: color 0.1s;
+}
+
+.oc-as:hover,
+.oc-newc.oc-open > .oc-as {
+	color: var(--oc-1);
+}
+
+.oc-as > .oc-ico {
+	width: 12px;
+	height: 12px;
+	color: var(--oc-4);
+}
+
+.oc-as-nm {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.oc-ib.oc-sq {
+	width: 34px;
+	height: 34px;
+	border-radius: 9px;
+}
+
+.oc-ib.oc-sq > .oc-ico {
+	width: 16px;
+	height: 16px;
+}
+
+@container oc (max-width: 276px) {
+	.oc-nav {
+		gap: 2px;
+	}
+
+	.oc-ib.oc-sq {
+		width: 28px;
+	}
+
+	.oc-as {
+		padding: 0 9px 0 6px;
+	}
+
+	.oc-as > .oc-ico {
+		display: none;
+	}
+}
+
+.oc-find {
+	display: flex;
+	flex: 1;
+	align-items: center;
+	gap: 10px;
+	min-width: 0;
+	height: 34px;
+	padding: 0 4px 0 10px;
+	border-radius: 8px;
+	background: var(--oc-field);
+	box-shadow: inset 0 0 0 1px var(--l3);
+	color: var(--oc-3);
+}
+
+.oc-find:focus-within {
+	box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.oc-find > input {
+	flex: 1;
+	min-width: 0;
+	outline: 0;
+	font-size: 13.5px;
+	color: var(--oc-1);
+}
+
+.oc-find > input::placeholder {
+	color: var(--oc-4);
+}
+
+/* Each section is as tall as its rows. Without room for all, Pinned stops at 30%, No project keeps up to 26% and
+   Projects takes the rest. `--oc-pin-h` and `--oc-proj-h` are heights the user dragged. */
+.oc-panes {
+	--oc-lift: 32px;
+	--oc-mid: minmax(0, max-content);
+
+	position: relative;
+	display: grid;
+	flex: 1 1 auto;
+	grid-template-columns: minmax(0, 1fr);
+	grid-template-rows: var(--oc-mid) minmax(min(26%, var(--oc-rest)), 1fr);
+	min-height: 0;
+}
+
+.oc-panes.oc-pins {
+	grid-template-rows:
+		fit-content(min(var(--oc-pin-h, 30%), calc(100% - 150px)))
+		var(--oc-mid)
+		minmax(min(26%, var(--oc-rest)), 1fr);
+}
+
+.oc-panes.oc-fixed {
+	--oc-mid: fit-content(min(var(--oc-proj-h), calc(100% - 150px)));
+}
+
+.oc-panes.oc-one {
+	grid-template-rows: minmax(0, 1fr);
+}
+
+.oc-panes.oc-swap {
+	--oc-from: -10px;
+
+	animation: oc-swap 0.22s var(--out);
+}
+
+.oc-panes.oc-swap.oc-view-bell {
+	--oc-from: 10px;
+}
+
+@keyframes oc-swap {
+	from {
+		opacity: 0;
+		transform: translateX(var(--oc-from));
+	}
+	to {
+		opacity: 1;
+		transform: none;
+	}
+}
+
+.oc-panes.oc-sizing,
+.oc-panes.oc-sizing * {
+	cursor: row-resize;
+}
+
+.oc-pane {
+	position: relative;
+	display: flex;
+	flex-direction: column;
+	min-height: 34px;
+	overflow: hidden;
+}
+
+.oc-pane:has(> .oc-cut) {
+	min-height: 43px;
+}
+
+/* Two mask layers follow the scroll position: the first fades the top edge once something is above it, the second the
+   bottom edge while something is below it. Kept without motion too, since only the user's scrolling moves them. */
+.oc-panes .oc-scroll {
+	position: relative;
+	flex: 1 1 auto;
+	min-height: 0;
+	padding: 0 10px 6px;
+	overflow-x: hidden;
+	overflow-y: auto;
+	scrollbar-width: none;
+	mask-image: linear-gradient(transparent, #000 22px), linear-gradient(#000 calc(100% - 30px), transparent);
+	mask-position:
+		0 -22px,
+		0 0;
+	mask-size:
+		100% calc(100% + 22px),
+		100% calc(100% + 30px);
+	mask-repeat: no-repeat;
+	mask-composite: intersect;
+	animation:
+		oc-fade-top linear both,
+		oc-fade-bottom linear both !important;
+	animation-timeline: scroll(self), scroll(self);
+	animation-range:
+		0 22px,
+		calc(100% - 30px) 100%;
+}
+
+@keyframes oc-fade-top {
+	from {
+		mask-position:
+			0 -22px,
+			0 0;
+	}
+	to {
+		mask-position:
+			0 0,
+			0 0;
+	}
+}
+
+@keyframes oc-fade-bottom {
+	from {
+		mask-size:
+			100% calc(100% + 22px),
+			100% 100%;
+	}
+	to {
+		mask-size:
+			100% calc(100% + 22px),
+			100% calc(100% + 30px);
+	}
+}
+
+.oc-sec {
+	display: flex;
+	flex: none;
+	align-items: center;
+	gap: 2px;
+	height: 34px;
+	padding: 0 14px 0 20px;
+	color: var(--oc-4);
+}
+
+.oc-sec > .oc-fold,
+.oc-sec-nm {
+	display: flex;
+	flex: 1;
+	align-items: center;
+	gap: 5px;
+	min-width: 0;
+	height: 24px;
+	font-size: 12.5px;
+	font-weight: 600;
+	letter-spacing: 0.005em;
+	white-space: nowrap;
+	color: var(--oc-2);
+	transition: color 0.1s;
+}
+
+.oc-sec > .oc-fold:hover {
+	color: var(--oc-1);
+}
+
+.oc-sec.oc-sub {
+	margin-top: 6px;
+	padding: 0 6px 0 10px;
+}
+
+.oc-sec.oc-found {
+	padding-left: 10px;
+}
+
+.oc-sec-n {
+	padding: 0 6px;
+	font-size: 11.5px;
+	font-variant-numeric: tabular-nums;
+}
+
+.oc-sec > .oc-ib {
+	opacity: 0;
+}
+
+.oc-sec:hover > .oc-ib,
+.oc-sec > .oc-ib:focus-visible {
+	opacity: 1;
+}
+
+.oc-chev {
+	width: 12px;
+	height: 12px;
+	opacity: 0;
+	transition:
+		transform 0.2s var(--out),
+		opacity 0.12s;
+}
+
+.oc-chev.oc-open {
+	transform: rotate(90deg);
+}
+
+.oc-head .oc-chev {
+	color: var(--oc-4);
+}
+
+.oc-sec:hover .oc-chev,
+.oc-head:hover .oc-chev,
+.oc-fold:focus-visible > .oc-chev,
+.oc-chev:not(.oc-open) {
+	opacity: 1;
+}
+
+/* In a wide font the button gives way, not the heading. */
+.oc-sec:has(> .oc-frozen) > .oc-fold {
+	flex: 1 0 auto;
+}
+
+.oc-frozen {
+	flex: 0 1 auto;
+	min-width: 0;
+	margin-left: 6px;
+	height: 22px;
+	padding: 0 7px;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	border-radius: 6px;
+	font-size: 11.5px;
+	font-variant-numeric: tabular-nums;
+	color: var(--oc-3);
+	transition:
+		background 0.1s,
+		color 0.1s;
+}
+
+.oc-frozen:hover {
+	background: var(--fill-2);
+	color: var(--oc-1);
+}
+
+.oc-cut {
+	position: relative;
+	flex: none;
+	height: 9px;
+	margin: 0 20px;
+	cursor: row-resize;
+	touch-action: none;
+}
+
+.oc-cut::before {
+	content: '';
+	position: absolute;
+	left: 0;
+	right: 0;
+	top: 4px;
+	height: 1px;
+	background: var(--l2);
+	transition: background 0.12s;
+}
+
+.oc-cut::after {
+	content: '';
+	position: absolute;
+	left: 50%;
+	top: 3px;
+	width: 28px;
+	height: 3px;
+	margin-left: -14px;
+	border-radius: 2px;
+	background: var(--accent);
+	opacity: 0;
+	transform: scaleX(0.5);
+	transition:
+		opacity 0.12s,
+		transform 0.18s var(--out);
+}
+
+.oc-cut:hover::before,
+.oc-cut.oc-on::before {
+	background: var(--l3);
+}
+
+.oc-cut:hover::after,
+.oc-cut:focus-visible::after,
+.oc-cut.oc-on::after {
+	opacity: 1;
+	transform: none;
+}
+
+.oc-cut:focus-visible {
+	outline: 0;
+}
+
+.oc-cut.oc-off {
+	pointer-events: none;
+}
+
+.oc-group {
+	position: relative;
+	padding-bottom: 2px;
+}
+
+.oc-group.oc-open {
+	padding-bottom: 14px;
+}
+
+.oc-head {
+	position: relative;
+	display: flex;
+	align-items: center;
+	height: 30px;
+	padding-right: 2px;
+	border-radius: 8px;
+}
+
+.oc-head > .oc-fold {
+	display: flex;
+	flex: 1;
+	align-items: center;
+	gap: 5px;
+	min-width: 0;
+	height: 100%;
+	padding-left: 10px;
+	border-radius: 8px;
+}
+
+.oc-nm {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-size: 12.5px;
+	font-weight: 450;
+	color: var(--oc-4);
+	transition: color 0.1s;
+}
+
+.oc-head:hover .oc-nm {
+	color: var(--oc-1);
+}
+
+.oc-sum {
+	display: flex;
+	flex: none;
+	gap: 8px;
+	padding-right: 7px;
+	font-size: 11.5px;
+	font-variant-numeric: tabular-nums;
+	color: var(--oc-3);
+}
+
+.oc-sum > span {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+}
+
+.oc-sum .oc-g {
+	width: 12px;
+	height: 12px;
+}
+
+.oc-act {
+	display: none;
+	flex: none;
+	align-items: center;
+}
+
+.oc-head:hover > .oc-act,
+.oc-head:focus-within > .oc-act {
+	display: flex;
+}
+
+.oc-head:hover > .oc-sum:has(~ .oc-act),
+.oc-head:focus-within > .oc-sum:has(~ .oc-act) {
+	display: none;
+}
+
+.oc-rows {
+	position: relative;
+}
+
+.oc-row {
+	position: relative;
+	z-index: 1;
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto auto;
+	min-height: 32px;
+	padding: 0 10px;
+	border-radius: 8px;
+	cursor: pointer;
+	transition: background 0.1s;
+}
+
+.oc-row:not(.oc-on):hover {
+	background: var(--fill-2);
+}
+
+.oc-row.oc-born {
+	animation: oc-born 0.2s var(--out);
+}
+
+@keyframes oc-born {
+	from {
+		opacity: 0;
+		transform: translateY(-6px);
+	}
+	to {
+		opacity: 1;
+		transform: none;
+	}
+}
+
+/* Under the effect layer `fx.row` puts at -1. */
+.oc-pill {
+	position: absolute;
+	z-index: -2;
+	inset: 0;
+	border-radius: 8px;
+	background: var(--oc-sel);
+	pointer-events: none;
+}
+
+/* Over fire and ice: a short tick on a chat open in a tab, a long bar and a frame on the one on screen. */
+.oc-mark {
+	position: absolute;
+	z-index: 3;
+	left: 0;
+	top: calc(50% - 6px);
+	width: 3px;
+	height: 12px;
+	border-radius: 0 3px 3px 0;
+	background: var(--oc-1);
+	opacity: 0.75;
+	pointer-events: none;
+}
+
+.oc-row.oc-on > .oc-mark {
+	top: 5px;
+	bottom: 5px;
+	height: auto;
+	opacity: 1;
+}
+
+.oc-row.oc-on:has(> .oc-lay)::after {
+	content: "";
+	position: absolute;
+	z-index: 3;
+	inset: 0;
+	border-radius: 8px;
+	box-shadow: inset 0 0 0 1.5px var(--oc-1);
+	pointer-events: none;
+}
+
+.oc-row.oc-on .oc-lbl {
+	font-weight: 600;
+}
+
+.oc-b {
+	display: block;
+	min-width: 0;
+}
+
+.oc-t,
+.oc-end,
+.oc-slot {
+	display: flex;
+	align-items: center;
+	height: 32px;
+}
+
+.oc-lbl {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	color: var(--oc-1);
+}
+
+.oc-row.oc-closed .oc-lbl {
+	color: var(--oc-3);
+}
+
+.oc-row.oc-closed:hover .oc-lbl {
+	color: var(--oc-1);
+}
+
+.oc-row.oc-strong .oc-lbl {
+	font-weight: 550;
+}
+
+.oc-l2 {
+	display: block;
+	margin-top: -5px;
+	padding-bottom: 7px;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-size: 12px;
+	line-height: 16px;
+	color: var(--oc-4);
+}
+
+.oc-end {
+	gap: 9px;
+	margin-left: 10px;
+	font-size: 11.5px;
+	font-variant-numeric: tabular-nums;
+	color: var(--oc-4);
+}
+
+.oc-mt {
+	display: flex;
+	align-items: center;
+	gap: 9px;
+}
+
+.oc-hv {
+	display: none;
+	gap: 1px;
+	margin-right: -5px;
+}
+
+.oc-row:hover .oc-hv,
+.oc-row:focus-visible .oc-hv {
+	display: flex;
+}
+
+/* The heat stays: its tooltip says what the number means. */
+.oc-row:hover .oc-mt > :not(.oc-hc),
+.oc-row:focus-visible .oc-mt > :not(.oc-hc),
+.oc-row:hover .oc-mt:not(:has(> .oc-hc)),
+.oc-row:focus-visible .oc-mt:not(:has(> .oc-hc)) {
+	display: none;
+}
+
+.oc-hv > .oc-ib {
+	width: 22px;
+	height: 22px;
+}
+
+.oc-slot {
+	margin-left: 9px;
+}
+
+.oc-namer {
+	display: block;
+	width: 100%;
+}
+
+.oc-rename {
+	width: 100%;
+	height: 24px;
+	margin-left: -6px;
+	padding: 0 5px;
+	border-radius: 6px;
+	outline: 0;
+	background: var(--oc-field);
+	box-shadow: inset 0 0 0 1px var(--accent);
+	font-size: 13.5px;
+}
+
+.oc-more {
+	display: block;
+	height: 28px;
+	padding: 0 10px;
+	border-radius: 7px;
+	font-size: 12px;
+	color: var(--oc-4);
+	transition:
+		background 0.1s,
+		color 0.1s;
+}
+
+.oc-more:hover {
+	background: var(--fill-2);
+	color: var(--oc-1);
+}
+
+.oc-empty {
+	padding: 8px 10px 12px;
+	font-size: 13px;
+	color: var(--oc-4);
+}
+
+/* Tern lifts the pressed row (`dragging`) and marks where it would land: `drop-over` on the zone under the pointer,
+   `drop-before` on the row it would push down, `drop-end` on the zone when it would come last. */
+.oc-row.dragging,
+.oc-head.dragging {
+	z-index: 40;
+	background: var(--oc-pop);
+	box-shadow: var(--pop-shadow);
+	pointer-events: none;
+	translate: var(--drag-x, 0) var(--drag-y, 0);
+	scale: 1.02;
+	transition: none;
+}
+
+.oc-row.dragging .oc-hv,
+.oc-head.dragging > .oc-act {
+	display: none;
+}
+
+.oc-row.dragging .oc-mt {
+	display: flex;
+}
+
+.oc-pane:has(.dragging) {
+	z-index: 2;
+	overflow: visible;
+}
+
+.oc-panes .oc-scroll:has(.dragging) {
+	mask-image: none;
+}
+
+.oc-panes:has(.oc-two.dragging) {
+	--oc-lift: 50px;
+}
+
+/* Over a place that will not take the chat. */
+.oc-panes.drop-over .oc-row.dragging:not(.oc-pin) {
+	box-shadow:
+		0 0 0 1px var(--oc-err),
+		var(--pop-shadow);
+}
+
+/* The rows close the gap the lifted one left and open one where it would land. Transforms keep the layout, and with it
+   the lifted row's own origin, in place. */
+.oc-rows.drop-over > .oc-row {
+	transition: transform 0.18s var(--out);
+}
+
+.oc-rows.drop-over > .dragging ~ .oc-row {
+	transform: translateY(calc(-1 * var(--oc-lift)));
+}
+
+.oc-rows.drop-over > .oc-row.drop-before,
+.oc-rows.drop-over > .drop-before ~ .oc-row {
+	transform: translateY(var(--oc-lift));
+}
+
+.oc-rows.drop-over > .dragging.drop-before ~ .oc-row,
+.oc-rows.drop-over > .dragging ~ .drop-before,
+.oc-rows.drop-over > .dragging ~ .drop-before ~ .oc-row,
+.oc-rows.drop-over > .drop-before ~ .dragging ~ .oc-row {
+	transform: none;
+}
+
+.oc-rows.drop-over > .oc-row.dragging {
+	transform: none;
+	transition: none;
+}
+
+.oc-rows.drop-over.drop-end::after,
+.oc-groups.drop-over.drop-end::after {
+	content: '';
+	position: absolute;
+	left: 10px;
+	right: 10px;
+	bottom: -1px;
+	height: 2px;
+	border-radius: 1px;
+	background: var(--accent);
+}
+
+.oc-groups {
+	position: relative;
+}
+
+.oc-groups.drop-over > .oc-group {
+	transition: transform 0.18s var(--out);
+}
+
+.oc-groups.drop-over > .drop-before,
+.oc-groups.drop-over > .drop-before ~ .oc-group {
+	transform: translateY(30px);
+}
+
+/* The lifted title leaves room for the ones above it, so nothing from its own group on moves. */
+.oc-groups.drop-over > .oc-group:has(> .oc-head.dragging),
+.oc-groups.drop-over > .drop-before ~ .oc-group:has(> .oc-head.dragging) ~ .oc-group {
+	transform: none;
+}
+
+.oc-dropz {
+	position: absolute;
+	z-index: 3;
+	top: 0;
+	left: 10px;
+	right: 10px;
+	display: none;
+	padding: 9px 10px;
+	border: 1px dashed var(--l3);
+	border-radius: 8px;
+	background: var(--oc-pop);
+	font-size: 12.5px;
+	color: var(--oc-3);
+}
+
+.oc-panes:has(.oc-row.dragging) > .oc-dropz {
+	display: block;
+}
+
+.oc-dropz.drop-over {
+	border-color: var(--accent);
+	color: var(--oc-1);
+}
+
+.oc-list-note {
+	position: absolute;
+	z-index: 9;
+	left: 10px;
+	right: 10px;
+	bottom: 8px;
+	padding: 9px 15px;
+	border-radius: 10px;
+	background: var(--oc-pop);
+	box-shadow: var(--pop-shadow);
+	font-size: 13px;
+	animation: oc-note 0.2s var(--out);
+}
+
+@keyframes oc-note {
+	from {
+		opacity: 0;
+		transform: translateY(8px);
+	}
+	to {
+		opacity: 1;
+		transform: none;
+	}
+}
+
+.oc-dense .oc-t,
+.oc-dense .oc-end,
+.oc-dense .oc-slot {
+	height: 26px;
+}
+
+.oc-dense .oc-row {
+	min-height: 26px;
+	font-size: 13px;
+}
+
+.oc-dense .oc-l2 {
+	margin-top: -4px;
+	padding-bottom: 5px;
+}
+
+.oc-dense .oc-group.oc-open {
+	padding-bottom: 6px;
+}
+
+.oc-dense .oc-panes {
+	--oc-lift: 26px;
+}
+
+.oc-dense .oc-panes:has(.oc-two.dragging) {
+	--oc-lift: 43px;
+}
