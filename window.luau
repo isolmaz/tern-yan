@@ -8,7 +8,7 @@ local SOON_MS, LATER_MS, REREAD_MS = 50, 500, 5000
 local RETRY_MS = { 1000, 3000, 10000 }
 local FAILURES_MS = 60000
 local REPORT_MS = 1000 -- between looks for the file of a starting omp, as no event tells of it
-local START_S = 120 -- how long a reopened pane without an agent counts as a starting omp
+local START_S = 120 -- how long a reopened pane that names no file counts as a starting omp
 
 local i18n = tern.i18n
 
@@ -241,6 +241,9 @@ local function readLive(cx: WindowCx): (any, boolean)
 		local entry = nil
 		if tabRow and not tabRow.remote and agent.state ~= "exited" then
 			entry = reopened[tostring(agent.pane)]
+			if entry and os.time() - entry.at >= START_S then
+				entry = nil
+			end
 			if file then
 				-- One told before is not told again while the entry stands: after a daemon restart an open window can
 				-- still show the file of the omp that ended, and telling it would drop the entry too early.

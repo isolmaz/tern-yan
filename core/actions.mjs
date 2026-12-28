@@ -6,6 +6,8 @@ const MINUTE = 60_000;
 const OVERLAY_KEPT = 3000;
 /** How long a resumed chat counts as open in its new tab unless an omp is still loading there. */
 const OPENING_KEPT = 30_000;
+/** How long an agent there that names no file can be that omp. */
+const LOADING_KEPT = 5 * MINUTE;
 /** Two windows hear of the same finish at slightly different moments. */
 const SAME_FINISH = 1000;
 /** Two reports of one limit window can differ by a little; real windows start hours apart. */
@@ -427,8 +429,8 @@ export function settle(state, view, { now, win, sessions, lives }) {
     // Before Tern answers, the claim has no tab. A parked agent has none either.
     const agents = tab === undefined ? [] : (win?.agents ?? []).filter((agent) => agent.tab === tab);
     if (running.has(id) || agents.some(({ file }) => file && sessions.has(chatOfFile(file, { sessions, lives })))) return false;
-    // A long chat can take omp longer than that to load.
-    return now - at < OPENING_KEPT || agents.some((agent) => !agent.file && agent.state !== "exited");
+    const loading = agents.some((agent) => !agent.file && agent.state !== "exited");
+    return now - at < (loading ? LOADING_KEPT : OPENING_KEPT);
   });
   if (opening.length < Object.keys(state.view.opening).length) next = peek(next, { opening: Object.fromEntries(opening) });
   return next;

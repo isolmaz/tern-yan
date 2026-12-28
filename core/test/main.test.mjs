@@ -532,6 +532,22 @@ test("a pinned chat that omp continues in a copy keeps its row, and what the use
   assert.equal(core.errors(), "");
 });
 
+test("a chat copied to another profile keeps its own choice to go on after a limit", async (t) => {
+  const paths = omp(t);
+  for (const agentDir of [join(paths.home, "agent"), join(paths.home, "profiles", "work", "agent")]) {
+    writeChat(agentDir, { id: CHAT, cwd: PROJECT, title: "Same files" });
+    writeChat(agentDir, { id: COPY, cwd: PROJECT, title: "Same files", old: CHAT });
+  }
+  const core = startCore(t, paths);
+  core.send({ t: "hello", data: paths.data, lang: "en" });
+  const ready = await core.model("ready", (m) => m.status === "ready");
+  assert.deepEqual(Object.keys(ready.chats).sort(), [CHAT, COPY]);
+  core.ui("resumes", COPY, "1");
+  await core.model("the choice", (m) => m.chats[COPY].resume === true);
+  assert.deepEqual(JSON.parse(readFileSync(join(paths.home, "yan", "resume.json"), "utf8")).own, { [COPY]: true });
+  assert.equal(await core.stop(), 0);
+});
+
 test("a cache from before copies were followed is read anew", async (t) => {
   const paths = omp(t);
   const agentDir = join(paths.home, "agent"), cacheFile = join(paths.data, "cache.json");

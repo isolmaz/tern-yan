@@ -7,7 +7,7 @@ import { setTimeout as pause } from "node:timers/promises";
 import { modelInfo } from "./catalog.mjs";
 import { adoptProjects, onAnswer, onFinished, onLive, onShared, reduce, settle, warnings } from "./actions.mjs";
 import { attribute, paces, readAccounts } from "./limits.mjs";
-import { buildModel, currentAccounts, heartbeats, prose, survey } from "./model.mjs";
+import { buildModel, currentAccounts, heartbeats, partIds, prose, survey } from "./model.mjs";
 import { folderKind, profileRoots, projectId, readPeek, SessionIndex } from "./sessions.mjs";
 import { Store, writeAtomic } from "./store.mjs";
 
@@ -63,7 +63,7 @@ function tellResumes() {
   const { state } = input;
   const own = { ...state.resumes };
   // omp looks its choice up by its own id, which is that of a copy when it runs one.
-  for (const { id, parts } of input.sessions.values()) for (const part of parts) if (part.id !== id) own[part.id] = state.resumes[id];
+  for (const [part, id] of partIds(input.sessions)) own[part] = state.resumes[id];
   const text = JSON.stringify({ v: 1, on: state.opts.resume, own });
   if (text === told) return;
   // Settings that cannot be read yet are no choice of the user, and another window may just have saved a newer one.

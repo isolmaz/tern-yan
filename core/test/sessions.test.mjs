@@ -372,6 +372,16 @@ test("a chat and the copies that continue it are one chat under the first id", a
 	assert.equal(await index.refresh(NOW), false);
 });
 
+test("a copy without a title shows the one its chat has", async (t) => {
+	const { index, chatFile } = setup(t);
+	const shared = answer(NOW - 50 * MINUTE, 1);
+	const untitled = { timestamp: stamp(NOW - 40 * MINUTE), title: undefined, parentSession: "a", continuationOf: "a" };
+	put(chatFile("a"), slot("Named later") + header("a") + shared, NOW);
+	put(chatFile("b"), slot("") + header("b", untitled) + shared + answer(NOW - 30 * MINUTE, 1), NOW);
+	await index.refresh(NOW);
+	assert.deepEqual([families(index), index.sessions.get("a").title], [{ a: ["b", "a"] }, "Named later"]);
+});
+
 test("a chat and its copy split only when both have turns the other lacks", async (t) => {
 	const { index, chatFile } = setup(t);
 	const old = answer(NOW - 50 * MINUTE, 1);

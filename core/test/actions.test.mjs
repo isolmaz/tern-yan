@@ -120,7 +120,7 @@ test("a resumed chat owns its new tab until omp reports, and can be resumed agai
   assert.deepEqual([...survey({ ...late, state: settle(state, survey(late), late) }).rows.keys()].sort(), ["b", "tab:7"], "omp never started");
 });
 
-test("a resumed chat keeps its new tab while omp loads there, however long that takes", () => {
+test("a resumed chat keeps its new tab while omp loads there, for minutes if it has to", () => {
   const input = world({ chats: [{ id: "b", parts: ["b2", "b"] }, { id: "x" }] });
   const { state } = onAnswer(run(input, "open", "b").state, { id: 1, ok: true, value: 7 }, input);
   /** What a click on `b` does once the core has seen this agent in the new tab, `seconds` after that opened. */
@@ -131,7 +131,8 @@ test("a resumed chat keeps its new tab while omp loads there, however long that 
     const { op, tab } = reduce(settled, { a: "open", v: ["b"] }, later).effects[0];
     return [op, tab, Object.keys(settled.view.opening)];
   };
-  assert.deepEqual(click({ state: "idle" }, 300), ["focusTab", 7, ["b"]]);
+  assert.deepEqual(click({ state: "idle" }, 299), ["focusTab", 7, ["b"]]);
+  assert.deepEqual(click({ state: "idle" }, 300), ["open", undefined, []], "an agent that never names a file is not this chat");
   assert.deepEqual(click({ state: "exited" }, 29), ["focusTab", 7, ["b"]]);
   assert.deepEqual(click({ state: "exited" }, 30), ["open", undefined, []]);
   assert.deepEqual(click({ state: "idle", file: fileOf("b2") }, 1), ["focusTab", 7, []]);

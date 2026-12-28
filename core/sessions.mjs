@@ -471,7 +471,7 @@ function sessionOf(id, chats) {
 		parts: chats.map(({ id, file }) => ({ id, file })),
 		prof: newest.prof,
 		cwd: newest.cwd,
-		title: newest.title,
+		title: chats.find((chat) => chat.title)?.title ?? null,
 		lastAt: Math.max(...tracks.map((track) => track.lastAt)) || Math.round(Math.max(...chats.map((chat) => chat.main.mtime))),
 		spend: tracks.flatMap((track) => track.spend),
 		cost: chats.some((chat) => chat.main.cost === null) ? undefined : tracks.reduce((sum, track) => sum + (track.cost ?? 0), 0),
