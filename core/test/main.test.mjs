@@ -532,7 +532,7 @@ test("a pinned chat that omp continues in a copy keeps its row, and what the use
   assert.equal(core.errors(), "");
 });
 
-test("a chat copied to another profile keeps its own choice to go on after a limit", async (t) => {
+test("the choice to go on after a limit reaches omp also when another profile has the same files", async (t) => {
   const paths = omp(t);
   for (const agentDir of [join(paths.home, "agent"), join(paths.home, "profiles", "work", "agent")]) {
     writeChat(agentDir, { id: CHAT, cwd: PROJECT, title: "Same files" });
@@ -544,7 +544,14 @@ test("a chat copied to another profile keeps its own choice to go on after a lim
   assert.deepEqual(Object.keys(ready.chats).sort(), [CHAT, COPY]);
   core.ui("resumes", COPY, "1");
   await core.model("the choice", (m) => m.chats[COPY].resume === true);
-  assert.deepEqual(JSON.parse(readFileSync(join(paths.home, "yan", "resume.json"), "utf8")).own, { [COPY]: true });
+  const own = () => JSON.parse(readFileSync(join(paths.home, "yan", "resume.json"), "utf8")).own;
+  assert.deepEqual(own(), { [COPY]: true });
+  // Both rows go on in a file with the copy's id, so omp looks there for the other row's choice too.
+  core.ui("resumes", COPY, "");
+  await core.model("no choice", (m) => m.chats[COPY].resume === undefined);
+  core.ui("resumes", CHAT, "1");
+  await core.model("the other choice", (m) => m.chats[CHAT].resume === true);
+  assert.deepEqual(own(), { [CHAT]: true, [COPY]: true });
   assert.equal(await core.stop(), 0);
 });
 

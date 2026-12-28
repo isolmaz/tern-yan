@@ -64,6 +64,8 @@ function tellResumes() {
   const own = { ...state.resumes };
   // omp looks its choice up by its own id, which is that of a copy when it runs one.
   for (const [part, id] of partIds(input.sessions)) own[part] = state.resumes[id];
+  // An id that is a chat of its own as well, in another profile, takes this choice only without one of its own.
+  for (const { id, parts } of input.sessions.values()) own[parts[0].id] ??= state.resumes[id];
   const text = JSON.stringify({ v: 1, on: state.opts.resume, own });
   if (text === told) return;
   // Settings that cannot be read yet are no choice of the user, and another window may just have saved a newer one.
