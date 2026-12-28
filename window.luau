@@ -7,6 +7,8 @@ local ACTION = "plugin." .. tern.plugin.id .. "."
 local SOON_MS, LATER_MS, REREAD_MS = 50, 500, 5000
 local RETRY_MS = { 1000, 3000, 10000 }
 local FAILURES_MS = 60000
+local REPORT_MS = 1000 -- between looks for the file of a starting omp, as no event tells of it
+local START_S = 120 -- how long a reopened pane without an agent counts as a starting omp
 
 local i18n = tern.i18n
 
@@ -71,6 +73,8 @@ local pending: TimerHandle? = nil
 local due = 0
 local agentAt: { [number]: any } = {} -- pane -> its row in the last `live`
 local titled: { [number]: string } = {} -- tab -> the name `open` gave it, until omp titles it
+local reopened: { [string]: { file: string, at: number } } = {} -- host.luau's panes whose omp has not named its file
+local told: { [number]: string } = {} -- pane -> the file host.luau knows from this window
 
 -- A message for the window; the catalogs keep these under `win`.
 local function say(key: string, args: { [string]: any }?): string
@@ -175,7 +179,8 @@ local function act(action: string, ...: string): boolean
 	return send({ t = "ui", a = action, v = tern.json.array({ ... }) })
 end
 
-local function readLive(cx: WindowCx): any
+-- The second result tells whether an omp is still starting in a pane that Tern reopened.
+local function readLive(cx: WindowCx): (any, boolean)
 	local locked, remote = {}, {}
 	for _, session in cx.session:sessions() do
 		locked[session.id] = session.locked
@@ -221,17 +226,42 @@ local function readLive(cx: WindowCx): any
 		end
 	end
 
-	local agents = tern.json.array({})
+	-- `get` raises when it can't read the store; the entries read last still hold then.
+	local ok, stored = pcall(tern.kv.get, "reopened")
+	if ok then
+		reopened = stored or {}
+	end
+
+	local agents, starting, telling = tern.json.array({}), false, {}
 	agentAt = {}
 	for _, agent in cx.agents:list() do
 		local tab = tabOf[agent.pane]
 		local tabRow = if tab then rowOf[tab] else nil
 		local file = if tabRow and tabRow.remote then nil else agent.omp_session_file
+		local entry = nil
+		if tabRow and not tabRow.remote and agent.state ~= "exited" then
+			entry = reopened[tostring(agent.pane)]
+			if file then
+				-- One told before is not told again while the entry stands: after a daemon restart an open window can
+				-- still show the file of the omp that ended, and telling it would drop the entry too early.
+				if told[agent.pane] ~= file then
+					local pane = agent.pane
+					cx.hosts:send("local", { pane = pane, file = file }):next(function(_, err)
+						if err then
+							told[pane] = nil
+						end
+					end)
+				end
+				telling[agent.pane] = file
+				entry = nil
+			end
+		end
+		starting = starting or entry ~= nil
 		local row = {
 			pane = agent.pane,
 			tab = tab,
 			state = agent.state,
-			file = file,
+			file = file or (entry and entry.file),
 			cwd = agent.cwd,
 		}
 		agentAt[agent.pane] = row
@@ -245,6 +275,20 @@ local function readLive(cx: WindowCx): any
 				tabRow.name = nil
 			end
 			titled[tab] = nil
+		end
+	end
+	-- Without the panes that name no file now: a chat resumed there later has to be told again.
+	told = telling
+	-- Tern lists an omp typed in a shell only once it runs.
+	for key, entry in reopened do
+		local pane = tonumber(key) :: number
+		local tab = tabOf[pane]
+		if tab and rowOf[tab] and not rowOf[tab].remote and not agentAt[pane] and os.time() - entry.at < START_S then
+			local row = { pane = pane, tab = tab, state = "idle", file = entry.file }
+			agentAt[pane] = row
+			table.insert(agents, row)
+			busyIn[pane] = nil
+			starting = true
 		end
 	end
 	for _, row in busyIn do
@@ -268,7 +312,8 @@ local function readLive(cx: WindowCx): any
 			width = pref(cx, "tabs_width"),
 			hides = pref(cx, "tabs_autohide"),
 		},
-	}
+	},
+		starting
 end
 
 -- "ctrl+alt+shift+c" as Tern's own menus write it.
@@ -333,19 +378,25 @@ local function look(cx: WindowCx)
 	end
 end
 
+local schedule: (ms: number) -> ()
+
 local function sendLive(cx: WindowCx, always: boolean)
 	look(cx)
 	if not child then
 		return
 	end
-	local line = tern.json.encode(readLive(cx))
+	local live, starting = readLive(cx)
+	local line = tern.json.encode(live)
 	if always or line ~= lastLive then
 		lastLive = line
 		write(line)
 	end
+	if starting then
+		schedule(REPORT_MS)
+	end
 end
 
-local function schedule(ms: number)
+function schedule(ms: number)
 	local at = tern.now() + ms
 	if pending then
 		if due <= at then
