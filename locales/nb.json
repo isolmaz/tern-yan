@@ -311,6 +311,9 @@
 		"shell.noLimit": "ingen grense registrert ennå",
 		"shell.needs": "Trenger deg",
 		"shell.back": "Tilbake til prosjekter",
-		"shell.answer": "Svar"
+		"shell.answer": "Svar",
+		"shell.allow": "Tillat",
+		"shell.deny": "Avslå",
+		"shell.approve": "Godkjenn"
 	}
 }

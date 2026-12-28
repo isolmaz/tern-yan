@@ -311,6 +311,9 @@
 		"shell.noLimit": "nog geen limiet geregistreerd",
 		"shell.needs": "Aandacht nodig",
 		"shell.back": "Terug naar projecten",
-		"shell.answer": "Antwoorden"
+		"shell.answer": "Antwoorden",
+		"shell.allow": "Toestaan",
+		"shell.deny": "Weigeren",
+		"shell.approve": "Goedkeuren"
 	}
 }

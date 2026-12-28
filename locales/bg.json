@@ -311,6 +311,9 @@
 		"shell.noLimit": "още няма отчетен лимит",
 		"shell.needs": "Нуждаят се от внимание",
 		"shell.back": "Обратно към проектите",
-		"shell.answer": "Отговори"
+		"shell.answer": "Отговори",
+		"shell.allow": "Разреши",
+		"shell.deny": "Откажи",
+		"shell.approve": "Одобри"
 	}
 }

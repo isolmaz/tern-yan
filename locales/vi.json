@@ -311,6 +311,9 @@
 		"shell.noLimit": "chưa ghi nhận hạn mức",
 		"shell.needs": "Cần chú ý",
 		"shell.back": "Về dự án",
-		"shell.answer": "Trả lời"
+		"shell.answer": "Trả lời",
+		"shell.allow": "Cho phép",
+		"shell.deny": "Từ chối",
+		"shell.approve": "Phê duyệt"
 	}
 }

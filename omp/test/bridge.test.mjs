@@ -31,14 +31,17 @@ registerHooks({
 });
 
 /** Starts the bridge on a recorded omp API; `omp` holds what that API answers. */
-function start(t, { mode = "tui", kind = "main" } = {}) {
+function start(t, { mode = "tui", kind = "main", old = false } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "yan-bridge-"));
   process.env.YAN_BRIDGE_DIR = dir;
 
   const handlers = new Map();
   const channels = new Map();
   let tick = () => {};
-  const omp = { id: "s1", title: undefined, jobs: [], approvals: [], renames: [], sent: [], aborts: 0, idle: true, cwd: "C:\\projects\\orbit" };
+  const omp = {
+    id: "s1", title: undefined, jobs: [], approvals: [], renames: [], sent: [], answers: [], aborts: 0, idle: true,
+    cwd: "C:\\projects\\orbit",
+  };
   setting.own = false;
   setting.over = undefined;
 
@@ -74,6 +77,8 @@ function start(t, { mode = "tui", kind = "main" } = {}) {
     getAsyncJobSnapshot: () => ({ running: omp.jobs, recent: [] }),
     getContextUsage: () => omp.usage,
     getPendingToolApprovals: () => omp.approvals,
+    resolveToolApproval: (...answer) => omp.answers.push(answer),
+    resolvePlanReview: old ? undefined : (...answer) => omp.answers.push(answer),
     setInterval(callback) {
       tick = callback;
       return 1;
@@ -290,6 +295,104 @@ test("tool approvals and plan reviews wait for the user", async (t) => {
   assert.equal(live().plan, true);
   emit("plan_review_resolved", { reviewId: "r1", choice: "execute" });
   await until(() => live()?.turn === "working");
+});
+
+test("only an approval that the sidebar can show whole may be answered there", async (t) => {
+  const { omp, emit, live, until } = start(t);
+  emit("agent_start");
+  const ask = (approvalId, text, { answerable = true, toolName = "bash", args = {}, call = toolName } = {}) => {
+    if (call) emit("tool_execution_start", { toolCallId: approvalId, toolName: call, args });
+    omp.approvals = [{ approvalId, toolCallId: approvalId, toolName, answerable, prompt: { full: text, compact: text } }];
+  };
+  const refused = [
+    ["long", `Allow tool: bash\n${"x".repeat(230)}`],
+    ["many lines", ["Allow tool: bash", ..."abcdef"].join("\n")],
+    ["a key", 'Allow tool: bash\ncurl -H "Authorization: Bearer abcd1234.efgh" https://x.dev'],
+    ["reversed text", "Allow tool: bash\nrm -rf \u202Ebuild"],
+    ["zero width", "Allow tool: bash\nrm -rf bu\u200Bild"],
+    ["an escape", "Allow tool: bash\necho \u001B[8m; rm -rf build"],
+    ["a hidden selector", "Allow tool: bash\nnode -e \"run('\uFE01')\""],
+    ["a blank that is no space", "Allow tool: bash\nrm -rf build\u00A0dist"],
+    ["such a blank at the end", "Allow tool: bash\nrm -rf build\u00A0"],
+    ["an empty Braille cell", "Allow tool: bash\nrm -rf build\u2800dist"],
+    ["Hebrew", "Allow tool: bash\nmv \u05D0 \u05D1"],
+    ["Arabic", "Allow tool: bash\ncat \u0645 > \u0628"],
+    ["only omp's dialog answers", "Allow tool: bash\nls", { answerable: false }],
+    // omp's own texts, which do not say what is changed or run.
+    ["an edit without its change", "Allow tool: edit\nFile: deploy.sh", { toolName: "edit" }],
+    ["a debugger call without its code", "Allow tool: debug\nAction: evaluate", { toolName: "debug" }],
+    ["a tool of an MCP server", "Allow tool: mcp__db__query", { toolName: "mcp__db__query" }],
+    ["a service that replaces a running one", "Allow tool: bash\nCommand: ls", { args: { command: "ls", name: "db" } }],
+    ["a kernel wiped first", "Allow tool: eval\nCode: 1", { toolName: "eval", args: { code: "1", reset: true } }],
+    ["a database row", "Allow tool: write\nPath: app.db:users:42", { toolName: "write", args: { path: "app.db:users:42", content: "" } }],
+    ["a call that omp did not announce", "Allow tool: bash\nCommand: ls", { call: "" }],
+    ["a command from inside a cell", "Allow tool: bash\nCommand: ls", { call: "eval" }],
+  ];
+  for (const [i, [name, text, more]] of refused.entries()) {
+    ask("ok", "Allow tool: bash\nrm -rf build\n\tls");
+    await until(() => live()?.gate?.s === "Allow tool: bash\nrm -rf build\n\tls");
+    ask(`no${i}`, text, more);
+    await until(() => live().ask !== "Allow tool: bash · rm -rf build · ls");
+    assert.equal(live().gate, undefined, name);
+    assert.equal(live().turn, "waiting", name);
+  }
+  const whole = [
+    ["bash", "Allow tool: bash\nCommand: ls", { command: "ls", i: "Listing", timeout: 5, pty: false, name: "" }],
+    ["eval", "Allow tool: eval\nLanguage: py\nCode:\nprint('çğş 你好 🔥')", { language: "py", code: "print()", reset: false }],
+    ["write", "Allow tool: write\nPath: C:\\x\\a.txt\nContent:\nhi", { path: "C:\\x\\a.txt", content: "hi" }],
+  ];
+  for (const [toolName, text, args] of whole) {
+    ask(toolName, text, { toolName, args });
+    await until(() => live()?.gate?.s === text);
+  }
+});
+
+test("an omp that takes no answer to a plan gets no button for it", async (t) => {
+  const { emit, live, until } = start(t, { old: true });
+  emit("agent_start");
+  emit("plan_review_requested", { reviewId: "r1", title: "Move saves" });
+  await until(() => live()?.ask === "Move saves");
+  assert.deepEqual([live().plan, live().gate], [true, undefined]);
+});
+
+test("an answer from the sidebar reaches the request it was given for, once", async (t) => {
+  const { dir, omp, emit, live, until, polls } = start(t);
+  const file = join(dir, "cmd", "s1.answer.json");
+  const reply = async (gate, yes) => {
+    mkdirSync(join(dir, "cmd"), { recursive: true });
+    writeFileSync(file, JSON.stringify({ v: 1, gate, yes }));
+    await until(() => !existsSync(file));
+    await polls();
+  };
+  const ask = async (approvalId) => {
+    emit("tool_execution_start", { toolCallId: approvalId, toolName: "bash", args: { command: "ls" } });
+    omp.approvals = [
+      { approvalId, toolCallId: approvalId, toolName: "bash", answerable: true, prompt: { full: "Allow tool: bash\nls", compact: "" } },
+    ];
+    await until(() => live()?.gate?.id === approvalId);
+  };
+  emit("agent_start");
+  await ask("p1");
+  await reply("p0", true);
+  assert.deepEqual(omp.answers, [], "a request that is gone");
+  await reply("p1", true);
+  assert.deepEqual(omp.answers, [["p1", "once"]]);
+  await ask("p2");
+  await reply("p2", false);
+  assert.deepEqual(omp.answers.splice(0), [["p1", "once"], ["p2", "deny"]]);
+
+  omp.approvals[0].answerable = false;
+  await reply("p2", true);
+  assert.deepEqual(omp.answers, [], "omp does not let the sidebar answer it");
+
+  omp.approvals = [];
+  emit("plan_review_requested", { reviewId: "r1", title: "Move saves" });
+  await until(() => live()?.gate?.id === "r1");
+  assert.equal(live().gate.s, undefined);
+  await reply("r1", false);
+  assert.deepEqual(omp.answers, [], "a plan is only approved from the sidebar");
+  await reply("r1", true);
+  assert.deepEqual(omp.answers, [["r1", "execute"]]);
 });
 
 test("switching the session retires the old file and starts a clean one", async (t) => {

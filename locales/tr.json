@@ -311,6 +311,9 @@
 		"shell.noLimit": "henüz limit kaydı yok",
 		"shell.needs": "Dikkat isteyenler",
 		"shell.back": "Projelere dön",
-		"shell.answer": "Cevapla"
+		"shell.answer": "Cevapla",
+		"shell.allow": "İzin ver",
+		"shell.deny": "Reddet",
+		"shell.approve": "Onayla"
 	}
 }

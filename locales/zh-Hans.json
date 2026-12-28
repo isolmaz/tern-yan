@@ -311,6 +311,9 @@
 		"shell.noLimit": "尚无限额记录",
 		"shell.needs": "需要处理",
 		"shell.back": "返回项目",
-		"shell.answer": "回答"
+		"shell.answer": "回答",
+		"shell.allow": "允许",
+		"shell.deny": "拒绝",
+		"shell.approve": "批准"
 	}
 }

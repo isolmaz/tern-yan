@@ -311,6 +311,9 @@
 		"shell.noLimit": "još nema zabilježenog ograničenja",
 		"shell.needs": "Treba pažnju",
 		"shell.back": "Natrag na projekte",
-		"shell.answer": "Odgovori"
+		"shell.answer": "Odgovori",
+		"shell.allow": "Dopusti",
+		"shell.deny": "Odbij",
+		"shell.approve": "Odobri"
 	}
 }

@@ -311,6 +311,9 @@
 		"shell.noLimit": "wala pang naitalang limit",
 		"shell.needs": "Dapat tingnan",
 		"shell.back": "Balik sa mga project",
-		"shell.answer": "Sumagot"
+		"shell.answer": "Sumagot",
+		"shell.allow": "Payagan",
+		"shell.deny": "Tanggihan",
+		"shell.approve": "Aprubahan"
 	}
 }

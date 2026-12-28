@@ -311,6 +311,9 @@
 		"shell.noLimit": "ingen gräns registrerad än",
 		"shell.needs": "Behöver dig",
 		"shell.back": "Tillbaka till projekt",
-		"shell.answer": "Svara"
+		"shell.answer": "Svara",
+		"shell.allow": "Tillåt",
+		"shell.deny": "Neka",
+		"shell.approve": "Godkänn"
 	}
 }

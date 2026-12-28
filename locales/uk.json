@@ -311,6 +311,9 @@
 		"shell.noLimit": "даних про ліміт ще немає",
 		"shell.needs": "Потребують уваги",
 		"shell.back": "Назад до проєктів",
-		"shell.answer": "Відповісти"
+		"shell.answer": "Відповісти",
+		"shell.allow": "Дозволити",
+		"shell.deny": "Відхилити",
+		"shell.approve": "Схвалити"
 	}
 }

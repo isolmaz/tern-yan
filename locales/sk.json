@@ -311,6 +311,9 @@
 		"shell.noLimit": "zatiaľ nie je zaznamenaný limit",
 		"shell.needs": "Vyžaduje pozornosť",
 		"shell.back": "Späť na projekty",
-		"shell.answer": "Odpovedať"
+		"shell.answer": "Odpovedať",
+		"shell.allow": "Povoliť",
+		"shell.deny": "Odmietnuť",
+		"shell.approve": "Schváliť"
 	}
 }

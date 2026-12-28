@@ -311,6 +311,9 @@
 		"shell.noLimit": "nicio limită înregistrată încă",
 		"shell.needs": "Cer atenție",
 		"shell.back": "Înapoi la proiecte",
-		"shell.answer": "Răspunde"
+		"shell.answer": "Răspunde",
+		"shell.allow": "Permite",
+		"shell.deny": "Refuză",
+		"shell.approve": "Aprobă"
 	}
 }

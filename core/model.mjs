@@ -178,6 +178,7 @@ export function survey(input) {
       age: Math.max(0, Math.floor((now - activity) / MINUTE)),
       subs: opts.subs && live?.subs > 0 ? live.subs : 0,
       line: lineOf(st, live, opts),
+      gate: st === "wait" ? live?.gate : undefined,
       resume: state.resumes[id], resumeIn: st === "work" && live?.until > now ? Math.ceil((live.until - now) / MINUTE) : 0,
       acct: heat?.acct, use: heat?.use, cost: spent?.cost ?? 0, live,
     };
@@ -319,6 +320,7 @@ function printChat(row, now) {
   if (row.ask) chat.ask = true;
   if (row.subs) chat.subs = row.subs;
   if (row.line) chat.line = row.line;
+  if (row.gate) chat.gate = row.gate;
   if (row.resume !== undefined) chat.resume = row.resume;
   if (row.resumeIn) chat.resumeIn = row.resumeIn;
   if (row.use) chat.use = row.use;

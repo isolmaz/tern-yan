@@ -311,6 +311,9 @@
 		"shell.noLimit": "rajaa ei ole vielä kirjattu",
 		"shell.needs": "Vaatii huomiota",
 		"shell.back": "Takaisin projekteihin",
-		"shell.answer": "Vastaa"
+		"shell.answer": "Vastaa",
+		"shell.allow": "Salli",
+		"shell.deny": "Estä",
+		"shell.approve": "Hyväksy"
 	}
 }

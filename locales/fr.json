@@ -311,6 +311,9 @@
 		"shell.noLimit": "aucune limite relevée pour l’instant",
 		"shell.needs": "À traiter",
 		"shell.back": "Retour aux projets",
-		"shell.answer": "Répondre"
+		"shell.answer": "Répondre",
+		"shell.allow": "Autoriser",
+		"shell.deny": "Refuser",
+		"shell.approve": "Approuver"
 	}
 }

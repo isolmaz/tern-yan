@@ -311,6 +311,9 @@
 		"shell.noLimit": "лимит әлі тіркелмеген",
 		"shell.needs": "Назар керек",
 		"shell.back": "Жобаларға оралу",
-		"shell.answer": "Жауап беру"
+		"shell.answer": "Жауап беру",
+		"shell.allow": "Рұқсат беру",
+		"shell.deny": "Қабылдамау",
+		"shell.approve": "Мақұлдау"
 	}
 }

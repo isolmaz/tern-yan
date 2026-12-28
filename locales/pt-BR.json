@@ -311,6 +311,9 @@
 		"shell.noLimit": "nenhum limite registrado ainda",
 		"shell.needs": "Precisam de atenção",
 		"shell.back": "Voltar aos projetos",
-		"shell.answer": "Responder"
+		"shell.answer": "Responder",
+		"shell.allow": "Permitir",
+		"shell.deny": "Negar",
+		"shell.approve": "Aprovar"
 	}
 }

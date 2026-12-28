@@ -311,6 +311,9 @@
 		"shell.noLimit": "ابھی کوئی حد درج نہیں",
 		"shell.needs": "توجہ درکار",
 		"shell.back": "پروجیکٹس پر واپس",
-		"shell.answer": "جواب"
+		"shell.answer": "جواب",
+		"shell.allow": "اجازت دیں",
+		"shell.deny": "مسترد کریں",
+		"shell.approve": "منظور کریں"
 	}
 }

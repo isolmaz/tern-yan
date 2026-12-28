@@ -311,6 +311,9 @@
 		"shell.noLimit": "ingen grænse registreret endnu",
 		"shell.needs": "Kræver opmærksomhed",
 		"shell.back": "Tilbage til projekter",
-		"shell.answer": "Svar"
+		"shell.answer": "Svar",
+		"shell.allow": "Tillad",
+		"shell.deny": "Afvis",
+		"shell.approve": "Godkend"
 	}
 }

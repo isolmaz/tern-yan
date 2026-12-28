@@ -201,7 +201,8 @@
 	width: calc(100% - 20px);
 	margin: 4px 10px 10px;
 	padding: 11px 12px 10px;
-	overflow: hidden;
+	/* Not `hidden`: focus on a button would scroll the card's own content. */
+	overflow: clip;
 	border-radius: var(--r-card);
 	background: var(--fill-4);
 	box-shadow: 0 8px 28px color-mix(in srgb, var(--oc-ask) 12%, transparent);
@@ -215,6 +216,7 @@
 /* Above the light layers `fx.card` puts first in the card. */
 .oc-need-a,
 .oc-need-q,
+.oc-need-acts,
 .oc-need-m {
 	position: relative;
 }
@@ -243,6 +245,33 @@
 	font-size: 13px;
 	line-height: 1.4;
 	color: var(--oc-2);
+}
+
+/* A command that can be allowed here is never clipped, and reads from left to right in every language. */
+.oc-need-all {
+	display: block;
+	direction: ltr;
+	-webkit-line-clamp: none;
+	overflow: visible;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+.oc-need-acts {
+	display: flex;
+	gap: 6px;
+	margin: 0 0 9px;
+}
+
+.oc-need-acts > .oc-btn {
+	flex: 1 1 0;
+	min-width: 0;
+	padding: 0 6px;
+}
+
+.oc-need-yes {
+	color: var(--warn-ink);
+	font-weight: 550;
 }
 
 .oc-w {

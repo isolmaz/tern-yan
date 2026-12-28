@@ -311,6 +311,9 @@
 		"shell.noLimit": "এখনো কোনো সীমা রেকর্ড হয়নি",
 		"shell.needs": "মনোযোগ দরকার",
 		"shell.back": "প্রকল্পে ফিরুন",
-		"shell.answer": "উত্তর দিন"
+		"shell.answer": "উত্তর দিন",
+		"shell.allow": "অনুমতি দিন",
+		"shell.deny": "প্রত্যাখ্যান",
+		"shell.approve": "অনুমোদন"
 	}
 }

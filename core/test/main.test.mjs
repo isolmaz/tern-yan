@@ -450,6 +450,39 @@ test("malformed records are left out and the rest is shown", async (t) => {
   assert.equal(core.errors(), "");
 });
 
+test("an answer on the card is passed on only for the request the chat still has", async (t) => {
+  const paths = omp(t);
+  const file = writeChat(join(paths.home, "profiles", "work", "agent"), { id: CHAT, cwd: PROJECT, title: "Save game design" });
+  const reply = join(paths.home, "yan", "cmd", `${CHAT}.answer.json`);
+  const put = (change) =>
+    writeFileSync(join(paths.home, "yan", "live", `${CHAT}.json`), JSON.stringify({ v: 1, id: CHAT, file, pid: process.pid, at: Date.now(), turn: "waiting", subs: 0, bg: [], ask: "ls", ...change }));
+  const core = startCore(t, paths);
+  core.send({ t: "hello", data: paths.data, lang: "en" });
+  core.send(live(file));
+  put({ gate: { id: "p1", s: "Allow tool: bash\nls" } });
+  const asked = await core.model("the request", (m) => m.chats[CHAT]?.gate);
+  assert.deepEqual(asked.chats[CHAT].gate, { id: "p1", s: "Allow tool: bash\nls" });
+
+  core.ui("answer", CHAT, "p0", "1");
+  core.ui("answer", LOST, "p1", "1");
+  core.ui("opt", "resume", "1");
+  await core.model("both were read", (m) => m.opts.resume === true);
+  assert.equal(existsSync(join(paths.home, "yan", "cmd")), false);
+
+  for (const [yes, told] of [["0", false], ["1", true]]) {
+    core.ui("answer", CHAT, "p1", yes);
+    core.ui("opt", "resume", yes);
+    core.ui("opt", "subs", yes);
+    await core.model("the answer was read", (m) => m.opts.resume === told && m.opts.subs === told);
+    assert.deepEqual(JSON.parse(readFileSync(reply, "utf8")), { v: 1, gate: "p1", yes: told });
+  }
+
+  put({ turn: "working", ask: undefined });
+  await core.model("no request", (m) => m.chats[CHAT].st === "work" && !m.chats[CHAT].gate);
+  assert.equal(await core.stop(), 0);
+  assert.equal(core.errors(), "");
+});
+
 // Two windows delete the same leftover at once, and Windows refuses one of them.
 test("a leftover live file that cannot be deleted yet does not stop the list", { skip: process.platform !== "win32" }, async (t) => {
   const paths = omp(t);

@@ -9,6 +9,26 @@ const HEARTBEAT_MS = 30_000;
 const TEXT_MAX = 200;
 const MASK_MAX = 2000;
 const LABEL_MAX = 60;
+/** Longest approval with buttons in the sidebar, in characters and lines. */
+const GATE_MAX = 240;
+const GATE_LINES = 6;
+/**
+ * Tools whose approval text can hold the whole call, with the arguments it holds or that change nothing about what runs.
+ * omp's text leaves out the others, such as `name` of `bash`, which replaces a running service, or the change of an `edit`.
+ */
+const GATE_ARGS = new Map([
+  ["bash", ["command", "i", "timeout", "pty", "notify"]],
+  ["eval", ["language", "code", "i", "title", "timeout"]],
+  ["write", ["path", "content", "i"]],
+]);
+/** Any other colon makes a path mean more than a file: a database row, an archive member, an address of omp. */
+const FILE_PATH = /^(?:[A-Za-z]:)?[^:]*$/;
+/**
+ * What a reader cannot see as it is: control and invisible characters, odd blanks, and letters written from right to left,
+ * which change the order of what stands around them.
+ */
+const HIDES =
+  /[^\P{C}\n\t]|[^\S \n\t]|[\p{DI}\u2800]|[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFE\u{10800}-\u{10FFF}\u{1E800}-\u{1EFFF}]/u;
 /** Shorter waits before a retry are not worth telling. */
 const WAIT_MIN = 60_000;
 
@@ -90,6 +110,21 @@ export function oneLine(text: string, max: number): string {
   return cut(start(text).replace(SECRET, "…"), max);
 }
 
+/** An approval's text if the sidebar can show all of it as it is: short, nothing masked, nothing that hides. */
+function shownWhole(text: string): string | undefined {
+  const raw = text.replace(/\r\n?/g, "\n");
+  const all = raw.trim();
+  const fits = all.length <= GATE_MAX && all.split("\n").length <= GATE_LINES;
+  return all && fits && !HIDES.test(raw) && all.replace(SECRET, "…") === all ? all : undefined;
+}
+
+/** Whether omp's approval text leaves out nothing that this call sets. */
+function toldWhole(toolName: string, args: Record<string, unknown> = {}): boolean {
+  const told = GATE_ARGS.get(toolName);
+  if (!told || !Object.entries(args).every(([key, value]) => !value || told.includes(key))) return false;
+  return toolName !== "write" || FILE_PATH.test(String(args.path));
+}
+
 function plainText(html: string): string {
   const text = html
     .replace(/<\/?(?:a|b|code|em|i|kbd|mark|s|small|span|strong|sub|sup|u)\b[^>]*>/gi, "")
@@ -153,7 +188,7 @@ export default function yanBridge(pi: ExtensionAPI): void {
   let done: string | undefined;
   let review: { id: string; title: string } | undefined;
   /** Running tool calls in batch order; an `ask` call carries its question. */
-  const tools = new Map<string, string | undefined>();
+  const tools = new Map<string, { ask?: string; told?: string }>();
   /** Subagents a tool call waits for, by agent id, with that call's id. */
   const inline = new Map<string, string>();
 
@@ -205,14 +240,24 @@ export default function yanBridge(pi: ExtensionAPI): void {
     enqueue(() => rm(path, { force: true }));
   }
 
-  function openQuestion(ctx: ExtensionContext): string | undefined {
+  /** What omp waits for. `gate` is there if the sidebar may answer it; its `s` is the whole text of a tool call. */
+  function openQuestion(ctx: ExtensionContext): { text: string; gate?: { id: string; s?: string } } | undefined {
     // `ask` opens its form once every earlier call of its batch has ended.
-    const [ask] = tools.values();
-    if (ask !== undefined) return ask;
+    const [first] = tools.values();
+    if (first?.ask !== undefined) return { text: first.ask };
     // Polled: handlers for `tool_approval_*`, `tool_call` or `tool_result` turn off omp's early task launches.
     const [approval] = ctx.getPendingToolApprovals();
-    if (approval) return oneLine(approval.prompt.compact.replace(/\n+/g, " · "), TEXT_MAX);
-    return review?.title;
+    if (approval) {
+      // The name too: what runs inside an `eval` cell may ask under the id of that cell.
+      const told = tools.get(approval.toolCallId)?.told === approval.toolName;
+      const s = approval.answerable && told ? shownWhole(approval.prompt.full) : undefined;
+      return {
+        text: oneLine(approval.prompt.compact.replace(/\n+/g, " · "), TEXT_MAX),
+        gate: s === undefined ? undefined : { id: approval.approvalId, s },
+      };
+    }
+    // Older versions of omp tell about a plan but take no answer from outside.
+    return review && { text: review.title, gate: ctx.resolvePlanReview ? { id: review.id } : undefined };
   }
 
   function report(ctx: ExtensionContext): void {
@@ -234,7 +279,8 @@ export default function yanBridge(pi: ExtensionAPI): void {
     // In steps of 1%, so that a growing chat is not written out every second.
     const mem = max > 0 ? { used: Math.round((Math.round(((use?.tokens ?? 0) / max) * 100) * max) / 100), max } : undefined;
 
-    const ask = openQuestion(ctx);
+    const open = openQuestion(ctx);
+    const ask = open?.text;
     const state = {
       v: 1,
       id,
@@ -244,6 +290,7 @@ export default function yanBridge(pi: ExtensionAPI): void {
       turn: ask !== undefined ? "waiting" : running || subs > 0 ? "working" : "idle",
       ask,
       plan: (review !== undefined && ask === review.title) || undefined,
+      gate: open?.gate,
       subs,
       who,
       mem,
@@ -299,6 +346,22 @@ export default function yanBridge(pi: ExtensionAPI): void {
     }
   }
 
+  /** Gives omp the user's yes or no from the sidebar, if omp still waits for exactly that request. */
+  async function applyAnswer(): Promise<void> {
+    const target = id;
+    if (!target) return;
+    const path = join(dir, "cmd", `${target}.answer.json`);
+    const { gate, yes } = JSON.parse(await readFile(path, "utf8"));
+    // Gone before it is used, so that it counts once.
+    await rm(path);
+    if (!omp || id !== target) return;
+    const open = openQuestion(omp)?.gate;
+    if (!open || open.id !== gate) return;
+    if (open.s !== undefined) omp.resolveToolApproval(gate, yes === true ? "once" : "deny");
+    else if (yes === true) omp.resolvePlanReview(gate, "execute");
+    update();
+  }
+
   /** Passes on whether this chat waits for its limit: omp's own `retry.waitForUsageReset`, for this process only. */
   async function applyResume(): Promise<void> {
     const text = await readFile(join(dir, "resume.json"), "utf8");
@@ -340,6 +403,7 @@ export default function yanBridge(pi: ExtensionAPI): void {
   function poll(): void {
     update();
     void applyRename();
+    applyAnswer().catch(() => {});
     applyResume().catch(() => {});
   }
 
@@ -431,7 +495,10 @@ export default function yanBridge(pi: ExtensionAPI): void {
 
   pi.on("tool_execution_start", event =>
     update(() => {
-      tools.set(event.toolCallId, event.toolName === "ask" ? questionText(event.args) : undefined);
+      tools.set(event.toolCallId, {
+        ask: event.toolName === "ask" ? questionText(event.args) : undefined,
+        told: toldWhole(event.toolName, event.args) ? event.toolName : undefined,
+      });
     }),
   );
   pi.on("tool_execution_end", event =>

@@ -311,6 +311,9 @@
 		"shell.noLimit": "තවම සීමාවක් සටහන් වී නැත",
 		"shell.needs": "අවධානය අවශ්‍යයි",
 		"shell.back": "ව්‍යාපෘති වෙත ආපසු",
-		"shell.answer": "පිළිතුරු දෙන්න"
+		"shell.answer": "පිළිතුරු දෙන්න",
+		"shell.allow": "ඉඩ දෙන්න",
+		"shell.deny": "ප්‍රතික්ෂේප කරන්න",
+		"shell.approve": "අනුමත කරන්න"
 	}
 }

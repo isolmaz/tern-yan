@@ -311,6 +311,9 @@
 		"shell.noLimit": "尚無上限紀錄",
 		"shell.needs": "需要處理",
 		"shell.back": "返回專案",
-		"shell.answer": "回答"
+		"shell.answer": "回答",
+		"shell.allow": "允許",
+		"shell.deny": "拒絕",
+		"shell.approve": "核准"
 	}
 }

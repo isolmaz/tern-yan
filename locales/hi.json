@@ -311,6 +311,9 @@
 		"shell.noLimit": "अभी कोई सीमा दर्ज नहीं",
 		"shell.needs": "ध्यान दें",
 		"shell.back": "प्रोजेक्ट पर लौटें",
-		"shell.answer": "जवाब दें"
+		"shell.answer": "जवाब दें",
+		"shell.allow": "अनुमति दें",
+		"shell.deny": "अस्वीकार करें",
+		"shell.approve": "मंज़ूरी दें"
 	}
 }

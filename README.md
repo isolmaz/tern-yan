@@ -77,6 +77,10 @@ command.
   projects and sections do not count. The Shortcuts page of **Sidebar settings** turns this on: it writes the keys to
   Tern's own keyboard settings and leaves a key alone that you gave to something else.
 - The bell lists the chats that need you.
+- When omp asks before it runs a command or code, or writes a file, the card above the footer has **Allow** and **Deny**;
+  **Allow** counts once. The buttons appear only if the card can show all of it in plain sight and omp lets a plugin answer
+  it. **Approve** on a plan is omp's own "Approve and execute", which starts fresh with just the plan. Other questions, and
+  other tools such as `edit`, open in their chat.
 - The Shortcuts page of **Sidebar settings** shows the keys in effect.
 
 <p align="center"><img src="assets/settings.gif" width="800" alt="The pages of Sidebar settings, with one switch that turns every effect off"></p>

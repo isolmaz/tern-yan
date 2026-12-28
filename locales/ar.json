@@ -311,6 +311,9 @@
 		"shell.noLimit": "لم يُسجَّل حد بعد",
 		"shell.needs": "تحتاج إلى انتباهك",
 		"shell.back": "العودة إلى المشاريع",
-		"shell.answer": "الرد"
+		"shell.answer": "الرد",
+		"shell.allow": "السماح",
+		"shell.deny": "رفض",
+		"shell.approve": "موافقة"
 	}
 }

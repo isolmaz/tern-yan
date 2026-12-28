@@ -311,6 +311,9 @@
 		"shell.noLimit": "még nincs rögzített keret",
 		"shell.needs": "Figyelmet kér",
 		"shell.back": "Vissza a projektekhez",
-		"shell.answer": "Válasz"
+		"shell.answer": "Válasz",
+		"shell.allow": "Engedélyezés",
+		"shell.deny": "Elutasítás",
+		"shell.approve": "Jóváhagyás"
 	}
 }

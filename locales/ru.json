@@ -311,6 +311,9 @@
 		"shell.noLimit": "данных о лимите пока нет",
 		"shell.needs": "Требуют внимания",
 		"shell.back": "Назад к проектам",
-		"shell.answer": "Ответить"
+		"shell.answer": "Ответить",
+		"shell.allow": "Разрешить",
+		"shell.deny": "Отклонить",
+		"shell.approve": "Одобрить"
 	}
 }

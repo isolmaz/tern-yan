@@ -311,6 +311,9 @@
 		"shell.noLimit": "limiiti pole veel salvestatud",
 		"shell.needs": "Vajab tähelepanu",
 		"shell.back": "Tagasi projektide juurde",
-		"shell.answer": "Vasta"
+		"shell.answer": "Vasta",
+		"shell.allow": "Luba",
+		"shell.deny": "Keela",
+		"shell.approve": "Kinnita"
 	}
 }

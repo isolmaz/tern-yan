@@ -311,6 +311,9 @@
 		"shell.noLimit": "עוד לא נרשמה מכסה",
 		"shell.needs": "דורש תשומת לב",
 		"shell.back": "חזרה לפרויקטים",
-		"shell.answer": "תשובה"
+		"shell.answer": "תשובה",
+		"shell.allow": "לאפשר",
+		"shell.deny": "לדחות",
+		"shell.approve": "לאשר"
 	}
 }

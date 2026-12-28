@@ -311,6 +311,9 @@
 		"shell.noLimit": "上限の記録はまだありません",
 		"shell.needs": "要対応",
 		"shell.back": "プロジェクトに戻る",
-		"shell.answer": "回答"
+		"shell.answer": "回答",
+		"shell.allow": "許可",
+		"shell.deny": "拒否",
+		"shell.approve": "承認"
 	}
 }

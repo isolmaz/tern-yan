@@ -311,6 +311,9 @@
 		"shell.noLimit": "belum ada rekod had",
 		"shell.needs": "Perlu perhatian",
 		"shell.back": "Kembali ke projek",
-		"shell.answer": "Jawab"
+		"shell.answer": "Jawab",
+		"shell.allow": "Benarkan",
+		"shell.deny": "Tolak",
+		"shell.approve": "Luluskan"
 	}
 }

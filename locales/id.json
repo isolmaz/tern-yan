@@ -311,6 +311,9 @@
 		"shell.noLimit": "belum ada data batas",
 		"shell.needs": "Perlu perhatian",
 		"shell.back": "Kembali ke proyek",
-		"shell.answer": "Jawab"
+		"shell.answer": "Jawab",
+		"shell.allow": "Izinkan",
+		"shell.deny": "Tolak",
+		"shell.approve": "Setujui"
 	}
 }

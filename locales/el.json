@@ -311,6 +311,9 @@
 		"shell.noLimit": "δεν έχει καταγραφεί ακόμη όριο",
 		"shell.needs": "Θέλουν προσοχή",
 		"shell.back": "Πίσω στα έργα",
-		"shell.answer": "Απάντηση"
+		"shell.answer": "Απάντηση",
+		"shell.allow": "Να επιτραπεί",
+		"shell.deny": "Απόρριψη",
+		"shell.approve": "Έγκριση"
 	}
 }

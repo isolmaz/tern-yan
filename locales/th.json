@@ -311,6 +311,9 @@
 		"shell.noLimit": "ยังไม่มีข้อมูลโควตา",
 		"shell.needs": "ต้องดูแล",
 		"shell.back": "กลับไปที่โปรเจกต์",
-		"shell.answer": "ตอบ"
+		"shell.answer": "ตอบ",
+		"shell.allow": "อนุญาต",
+		"shell.deny": "ปฏิเสธ",
+		"shell.approve": "อนุมัติ"
 	}
 }

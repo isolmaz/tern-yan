@@ -311,6 +311,9 @@
 		"shell.noLimit": "아직 기록된 한도 없음",
 		"shell.needs": "확인 필요",
 		"shell.back": "프로젝트로 돌아가기",
-		"shell.answer": "답변하기"
+		"shell.answer": "답변하기",
+		"shell.allow": "허용",
+		"shell.deny": "거부",
+		"shell.approve": "승인"
 	}
 }

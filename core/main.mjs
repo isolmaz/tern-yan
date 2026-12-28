@@ -157,6 +157,16 @@ function queueRename(id, rename) {
   }
 }
 
+/** Passes the user's yes or no on to the chat's omp. `gate` is the request that the card showed. */
+function answer(id, gate, yes) {
+  if (input.lives.get(id)?.gate?.id !== gate) return;
+  try {
+    writeAtomic(join(bridge, "cmd", `${id}.answer.json`), JSON.stringify({ v: 1, gate, yes: yes === "1" }));
+  } catch (error) {
+    complain("could not pass an answer on", error);
+  }
+}
+
 const models = new Map(); // profile, provider and model -> what omp's catalog says
 
 function describeModel(prof, { provider, model }) {
@@ -277,6 +287,7 @@ const isLive = (value) =>
   [value.cwd, value.ask, value.err, value.done, value.title].every(isText) &&
   (value.until === undefined || Number.isFinite(value.until)) &&
   (value.plan === undefined || value.plan === true) &&
+  (value.gate === undefined || (typeof value.gate?.id === "string" && isText(value.gate.s))) &&
   (value.mem === undefined || [value.mem?.used, value.mem?.max].every(Number.isFinite)) &&
   (value.who === undefined || (Array.isArray(value.who) && value.who.every((name) => typeof name === "string")));
 
@@ -418,6 +429,10 @@ const HANDLERS = {
   ui({ a, v }) {
     if (a === "peek") {
       peek(String(listOf(v)[0] ?? ""));
+      return;
+    }
+    if (a === "answer") {
+      answer(...listOf(v).map(String));
       return;
     }
     learnFolders();

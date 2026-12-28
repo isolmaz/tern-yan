@@ -266,6 +266,12 @@ html.tabs-v aside#sidebar:has(> .plugin-mount[data-plugin='yan'] .oc-need) ~ .to
 	bottom: calc(var(--tn-wg-height, 0px) + 182px);
 }
 
+/* A card with a command is as tall as the command, and nothing may cover it: notices stand at the top of the column. */
+html.tabs-v aside#sidebar:has(> .plugin-mount[data-plugin='yan'] .oc-need-all) ~ .toast {
+	top: calc(var(--tn-bar, 0px) / var(--tn-zoom, 1) + 10px);
+	bottom: auto;
+}
+
 @keyframes yan-toast {
 	from {
 		opacity: 0;

@@ -311,6 +311,9 @@
 		"shell.noLimit": "هنوز سقفی ثبت نشده",
 		"shell.needs": "نیازمند توجه",
 		"shell.back": "بازگشت به پروژه‌ها",
-		"shell.answer": "پاسخ"
+		"shell.answer": "پاسخ",
+		"shell.allow": "اجازه",
+		"shell.deny": "رد",
+		"shell.approve": "تأیید"
 	}
 }

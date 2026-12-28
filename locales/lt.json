@@ -311,6 +311,9 @@
 		"shell.noLimit": "limitas dar neužfiksuotas",
 		"shell.needs": "Reikia dėmesio",
 		"shell.back": "Atgal į projektus",
-		"shell.answer": "Atsakyti"
+		"shell.answer": "Atsakyti",
+		"shell.allow": "Leisti",
+		"shell.deny": "Atmesti",
+		"shell.approve": "Patvirtinti"
 	}
 }
