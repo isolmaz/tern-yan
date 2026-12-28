@@ -26,31 +26,55 @@ export const fold = (text) => text.normalize("NFC").replace(/[Iıİ]/g, "i").toL
 
 export const defaultProfile = (state, profiles) => profiles.some(({ id }) => id === state.profile) ? state.profile : "default";
 
-function fileIds({ sessions, lives }) {
+/** The chat of each session id of omp that is not a chat's own id: those of the copies in which omp continued it. */
+export function partIds(sessions) {
   const ids = new Map();
-  for (const live of lives.values()) if (live.file) ids.set(pathKey(live.file), live.id);
-  for (const session of sessions.values()) ids.set(pathKey(session.file), session.id);
+  for (const { id, parts } of sessions.values()) for (const part of parts) if (!sessions.has(part.id)) ids.set(part.id, id);
   return ids;
 }
 
-// omp reports the path before it writes the first record, so the id in the file name fills the gap.
-const idIn = (ids, file) => ids.get(pathKey(file)) ?? /_([0-9a-f-]{36})\.jsonl$/i.exec(file)?.[1] ?? null;
+function fileIds({ sessions, lives }) {
+  const files = new Map(), ids = partIds(sessions);
+  for (const live of lives.values()) if (live.file) files.set(pathKey(live.file), ids.get(live.id) ?? live.id);
+  for (const { id, parts } of sessions.values()) for (const { file } of parts) files.set(pathKey(file), id);
+  return { files, ids };
+}
+
+function idIn({ files, ids }, file) {
+  const known = files.get(pathKey(file));
+  if (known) return known;
+  // omp reports the path before it writes the first record, so the id in the file name fills the gap.
+  const id = /_([0-9a-f-]{36})\.jsonl$/i.exec(file)?.[1];
+  return ids.get(id) ?? id ?? null;
+}
 
 export const chatOfFile = (file, input) => idIn(fileIds(input), file);
 
-/** Chats running in this window's tabs: chat id -> agent row. */
+/** The heartbeats of every omp that runs a chat: chat id -> live files. Each holds omp's own id, which can be that of a copy. */
+export function heartbeats(input) {
+  const ids = fileIds(input);
+  return Map.groupBy(input.lives.values(), ({ file }) => idIn(ids, file));
+}
+
+/** Chats running in this window's tabs: chat id -> agent row. Of several tabs, the focused one or the one with the newest file counts. */
 export function openChats(input) {
   const open = new Map(), { win } = input;
   if (!win) return open;
-  const tabs = new Set(win.tabs.map((tab) => tab.id)), ids = fileIds(input);
+  const tabs = new Set(win.tabs.map((tab) => tab.id)), ids = fileIds(input), fits = new Map();
   for (const agent of win.agents) {
     if (agent.state === "exited" || !agent.file || !tabs.has(agent.tab)) continue;
     const id = idIn(ids, agent.file);
-    if (id && (!open.has(id) || agent.tab === win.focused)) open.set(id, agent);
+    if (!id) continue;
+    const session = input.sessions.get(id), newest = session && pathKey(session.file) === pathKey(agent.file);
+    const fit = (agent.tab === win.focused ? 2 : 0) + (newest ? 1 : 0);
+    if (fit <= fits.get(id)) continue;
+    fits.set(id, fit);
+    open.set(id, agent);
   }
-  // A resumed chat owns its new tab while omp still starts there.
+  // A resumed chat owns its new tab until omp names a listed chat there. A file not listed yet can be a copy of this one.
+  const named = new Set(win.agents.filter(({ file }) => file && input.sessions.has(idIn(ids, file))).map((agent) => agent.tab));
   for (const [id, { tab }] of Object.entries(input.state?.view.opening ?? {})) {
-    if (tabs.has(tab) && !open.has(id)) open.set(id, { tab, state: "idle" });
+    if (tabs.has(tab) && !named.has(tab) && !open.has(id)) open.set(id, { tab, state: "idle" });
   }
   return open;
 }
@@ -129,8 +153,8 @@ function byHand(order, fallback) {
 
 /** Every chat with its status, place and levels, plus the sorted groups. `buildModel` prints it, actions read it. */
 export function survey(input) {
-  const { now, lang, state, sessions, lives, win, kinds, limits, profiles } = input, { opts } = state;
-  const open = openChats(input), rows = new Map(), places = new Map(), groups = new Map();
+  const { now, lang, state, sessions, win, kinds, limits, profiles } = input, { opts } = state;
+  const open = openChats(input), beats = heartbeats(input), rows = new Map(), places = new Map(), groups = new Map();
   const tabs = new Map((win?.tabs ?? []).map((tab) => [tab.id, { ...tab, ...state.view.tabs[tab.id] }]));
   const pinned = new Set(state.pins), off = new Set(state.off);
   for (const key of ["#loose", "#missing"]) groups.set(key, { id: key, rows: [] });
@@ -162,10 +186,8 @@ export function survey(input) {
   };
 
   const addChat = (id, session, agent) => {
-    let live = lives.get(id);
-    if (live && now - live.at > LIVE_STALE) live = undefined;
-    const elsewhere = !agent && !!live;
-    if (elsewhere) live = undefined;
+    const fresh = (beats.get(id) ?? []).filter(({ at }) => now - at <= LIVE_STALE), elsewhere = !agent && fresh.length > 0;
+    const live = agent && (agent.file ? fresh.find(({ file }) => pathKey(file) === pathKey(agent.file)) : fresh[0]);
     const mark = agent && state.finish[id], st = status(agent, live, mark, opts);
     const activity = st === "work" ? now : Math.max(session.lastAt, mark?.at ?? 0, (agent && state.opened[id]) || 0);
     const spent = limits.spend.get(id), heat = opts.fireBy === "since" ? spent : limits.paces.get(id);
@@ -197,7 +219,7 @@ export function survey(input) {
     if (rows.has(id)) continue;
     const prof = /[\\/]profiles[\\/]([^\\/]+)[\\/]agent[\\/]/.exec(agent.file)?.[1] ?? "default";
     // omp writes the chat's file with the first answer. Until then its own folder counts, which Tern may not know yet.
-    const cwd = lives.get(id)?.cwd ?? agent.cwd ?? input.home;
+    const cwd = beats.get(id)?.[0].cwd ?? agent.cwd ?? input.home;
     addChat(id, { file: agent.file, prof, cwd, title: null, lastAt: now }, agent);
   }
 
@@ -210,18 +232,18 @@ export function survey(input) {
       id = id.slice(0, cut);
     }
   };
-  if (opts.terms) {
-    const taken = new Set([...open.values()].map((agent) => agent.tab));
-    for (const tab of tabs.values()) {
-      if (taken.has(tab.id)) continue;
-      const p = tab.cwd && !tab.remote ? projectAround(tab.cwd) : undefined;
-      const row = {
-        id: `tab:${tab.id}`, title: tab.name || tab.title || tab.program || "Terminal", st: "idle", prof: "default", term: true,
-        cwd: tab.cwd ?? input.home, kind: p ? "project" : "loose", open: true, elsewhere: false, activity: 0, age: 0, subs: 0, cost: 0,
-      };
-      if (p) row.p = p;
-      enter(row, tab);
-    }
+  const taken = new Set([...open.values()].map((agent) => agent.tab));
+  // The tab of an agent without a chat row, such as a second tab of a chat or a remote omp, is no plain terminal: no other row leads to it.
+  const agentTabs = new Set((win?.agents ?? []).filter((agent) => agent.state !== "exited").map((agent) => agent.tab));
+  for (const tab of tabs.values()) {
+    if (taken.has(tab.id) || !(opts.terms || agentTabs.has(tab.id))) continue;
+    const p = tab.cwd && !tab.remote ? projectAround(tab.cwd) : undefined;
+    const row = {
+      id: `tab:${tab.id}`, title: tab.name || tab.title || tab.program || "Terminal", st: "idle", prof: "default", term: true,
+      cwd: tab.cwd ?? input.home, kind: p ? "project" : "loose", open: true, elsewhere: false, activity: 0, age: 0, subs: 0, cost: 0,
+    };
+    if (p) row.p = p;
+    enter(row, tab);
   }
 
   let top;

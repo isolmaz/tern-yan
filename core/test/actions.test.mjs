@@ -17,17 +17,23 @@ const PID = ORBIT.toLowerCase();
 const ATLAS_ID = ATLAS.toLowerCase();
 
 const fileOf = (id, prof = "work") => `C:\\omp\\${prof}\\${id}.jsonl`;
+const COPY = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+/** The file of `COPY`, which no chat lists by its path. */
+const UNLISTED = fileOf(`2026-01-10T12-00-00-000Z_${COPY}`);
 
-/** Input of `reduce` from short chat specs; `tab` opens a chat, `agent` is Tern's state for it. */
+/**
+ * Input of `reduce` from short chat specs; `tab` opens a chat, `agent` is Tern's state for it. `parts` are the ids of its
+ * files, newest first, and `runs` is the one omp has open.
+ */
 function world({ chats = [], terms = [], opts = {}, state = {}, kinds = {}, focused = null, active = true, ...rest } = {}) {
   const sessions = new Map();
   const lives = new Map();
   const tabs = [];
   const agents = [];
-  for (const { id, cwd = ORBIT, prof = "work", title = id, ago = 0, tab, agent = "idle", live, ...look } of chats) {
-    const file = fileOf(id, prof);
-    sessions.set(id, { id, file, prof, cwd, title, lastAt: NOW - ago * MINUTE, spend: [] });
-    if (live) lives.set(id, { v: 1, id, file, pid: 1, at: NOW, turn: "idle", subs: 0, bg: [], ...live });
+  for (const { id, parts = [id], runs = parts[0], cwd = ORBIT, prof = "work", title = id, ago = 0, tab, agent = "idle", live, ...look } of chats) {
+    const files = parts.map((part) => ({ id: part, file: fileOf(part, prof) })), file = fileOf(runs, prof);
+    sessions.set(id, { id, file: files[0].file, parts: files, prof, cwd, title, lastAt: NOW - ago * MINUTE, spend: [] });
+    if (live) lives.set(runs, { v: 1, id: runs, file, pid: 1, at: NOW, turn: "idle", subs: 0, bg: [], ...live });
     if (!tab) continue;
     if (!tabs.some((t) => t.id === tab)) tabs.push({ id: tab, pos: tabs.length + 1, title, cwd, ...look });
     agents.push({ pane: agents.length + 1, tab, state: agent, file, cwd });
@@ -112,6 +118,58 @@ test("a resumed chat owns its new tab until omp reports, and can be resumed agai
 
   const late = { ...started, now: NOW + 30_000 };
   assert.deepEqual([...survey({ ...late, state: settle(state, survey(late), late) }).rows.keys()].sort(), ["b", "tab:7"], "omp never started");
+});
+
+test("a resumed chat keeps its new tab while omp loads there, however long that takes", () => {
+  const input = world({ chats: [{ id: "b", parts: ["b2", "b"] }, { id: "x" }] });
+  const { state } = onAnswer(run(input, "open", "b").state, { id: 1, ok: true, value: 7 }, input);
+  /** What a click on `b` does once the core has seen this agent in the new tab, `seconds` after that opened. */
+  const click = (agent, seconds) => {
+    const win = { ...input.win, tabs: [{ id: 7, pos: 1, name: "b", cwd: ORBIT }], agents: [{ pane: 1, tab: 7, cwd: ORBIT, ...agent }] };
+    const later = { ...input, win, now: NOW + seconds * 1000 };
+    const settled = settle(state, survey({ ...later, state }), later);
+    const { op, tab } = reduce(settled, { a: "open", v: ["b"] }, later).effects[0];
+    return [op, tab, Object.keys(settled.view.opening)];
+  };
+  assert.deepEqual(click({ state: "idle" }, 300), ["focusTab", 7, ["b"]]);
+  assert.deepEqual(click({ state: "exited" }, 29), ["focusTab", 7, ["b"]]);
+  assert.deepEqual(click({ state: "exited" }, 30), ["open", undefined, []]);
+  assert.deepEqual(click({ state: "idle", file: fileOf("b2") }, 1), ["focusTab", 7, []]);
+  assert.deepEqual(click({ state: "idle", file: fileOf("x") }, 1), ["open", undefined, []], "omp opened another chat there");
+  assert.deepEqual(click({ state: "idle", file: UNLISTED }, 29), ["focusTab", 7, ["b"]], "it can be a copy of this chat");
+  assert.deepEqual(click({ state: "idle", file: UNLISTED }, 30), ["open", undefined, []]);
+});
+
+test("a second click before Tern answers opens nothing while an omp is parked", () => {
+  const input = world({ chats: [{ id: "a" }, { id: "b" }] });
+  input.win.agents.push({ pane: 5, state: "idle", file: fileOf("a"), cwd: ORBIT });
+  const first = run(input, "open", "b");
+  assert.equal(first.effects[0].op, "open");
+  const settled = settle(first.state, survey({ ...input, state: first.state }), input);
+  assert.deepEqual(reduce(settled, { a: "open", v: ["b"] }, input).effects, []);
+});
+
+test("a tab goes to the chat omp names there, not to the one it was opened for", () => {
+  const input = world({ chats: [{ id: "b" }, { id: "x", tab: 7 }], state: { view: { opening: { b: { at: NOW, tab: 7 } } } } });
+  const { rows } = survey(input);
+  assert.deepEqual([rows.get("b").open, rows.get("x").tab], [false, 7]);
+});
+
+test("a click on a chat goes to the tab that runs any of its files, and resumes the newest when none does", () => {
+  const chat = { id: "a", parts: ["c", "b", "a"] };
+  for (const runs of chat.parts) {
+    const input = world({ chats: [{ ...chat, runs, tab: 3 }] });
+    assert.deepEqual(run(input, "open", "a").effects, [{ op: "focusTab", tab: 3, pane: 1 }], runs);
+  }
+  assert.deepEqual(run(world({ chats: [{ ...chat, runs: "b", live: {} }] }), "open", "a").effects, [toast("elsewhere")]);
+  assert.deepEqual(run(world({ chats: [chat] }), "open", "a").effects[0].argv.slice(-2), ["--resume", fileOf("c")]);
+});
+
+test("a finish in a copy marks its chat", () => {
+  const input = world({ chats: [{ id: "a", parts: ["c", "a"], tab: 1 }], focused: 2 });
+  for (const part of ["c", "a"]) {
+    assert.deepEqual(onFinished(input.state, { tab: 1, file: fileOf(part), result: "done" }, input).finish, { a: { r: "done", at: NOW } });
+  }
 });
 
 test("a new chat keeps the pin or hide it got before omp named its file", () => {
@@ -427,6 +485,33 @@ test("a chat opened just now is not frozen, however old it is", () => {
   const opened = onLive(input.state, { ...input.win, tabs: [], agents: [] }, input);
   assert.deepEqual([after(input, opened).chats.a.cold, after(input, opened).chats.a.age], [undefined, 0]);
   assert.equal(onLive(input.state, null, input), input.state, "the first report opens nothing");
+});
+
+test("an old chat opened just now is not frozen when omp goes on in a copy that is listed later", () => {
+  const old = { id: "a", ago: 3 * 1440 };
+  const tab = { id: 7, pos: 1, title: "a", cwd: ORBIT, panes: 1 }, agent = { pane: 1, tab: 7, state: "idle", cwd: ORBIT };
+  const cases = [
+    ["resumed from the list", { state: { view: { opening: { a: { at: NOW, tab: 7 } } } } }, { tabs: [], agents: [] }],
+    ["resumed by hand in the tab in front", { focused: 7 }, { agents: [] }],
+    ["open for a minute", { state: { opened: { a: NOW - MINUTE } } }, { agents: [{ ...agent, file: fileOf("a") }] }],
+  ];
+  for (const [name, spec, before] of cases) {
+    const early = world({ chats: [old], ...spec });
+    Object.assign(early.win, { tabs: [tab], agents: [{ ...agent, file: UNLISTED }] });
+    const reported = onLive(early.state, { ...early.win, ...before }, early);
+    const waiting = settle(reported, survey({ ...early, state: reported }), early);
+
+    const listed = { ...early, sessions: world({ chats: [{ ...old, parts: [COPY, "a"] }] }).sessions };
+    const state = settle(waiting, survey({ ...listed, state: waiting }), listed);
+    const { tab: shown, cold } = after(listed, state).chats.a;
+    assert.deepEqual([shown, cold], [7, undefined], name);
+    assert.deepEqual(reduce(state, { a: "closeFrozen" }, listed).effects, [], name);
+    assert.deepEqual(Object.keys(state.opened), ["a"], name);
+  }
+
+  const other = world({ chats: [old, { id: "x", tab: 7 }], state: { opened: { a: NOW - MINUTE } } });
+  const left = onLive(other.state, { ...other.win, agents: [{ ...agent, file: fileOf("a") }] }, other);
+  assert.deepEqual(left.opened, {}, "its tab went on with another chat");
 });
 
 test("a closed terminal leaves no pin for the next tab with its number", () => {

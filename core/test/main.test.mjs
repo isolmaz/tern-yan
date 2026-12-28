@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
@@ -17,6 +17,7 @@ const PID = projectId(PROJECT);
 const GONE = join(homedir(), "yan-test-folder-that-does-not-exist");
 const CHAT = "11111111-2222-4333-8444-555555555555";
 const LOST = "66666666-7777-4888-9999-000000000000";
+const COPY = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
 const WAIT = 10_000;
 
 function omp(t) {
@@ -29,12 +30,13 @@ function omp(t) {
   return { home, data: join(root, "data") };
 }
 
-function writeChat(agentDir, { id, cwd, title }) {
+/** `old` makes it the copy in which omp continues that chat. */
+function writeChat(agentDir, { id, cwd, title, old }) {
   const timestamp = new Date(Date.now() - 10 * 60_000).toISOString();
   const file = join(agentDir, "sessions", "folder", `${timestamp.replace(/[:.]/g, "-")}_${id}.jsonl`);
   const records = [
     { type: "title", v: 1, title },
-    { type: "session", version: 3, id, timestamp, cwd },
+    { type: "session", version: 3, id, timestamp, cwd, parentSession: old, continuationOf: old },
     { type: "message", id: "m1", parentId: null, timestamp, message: { role: "user", content: "text" } },
   ];
   mkdirSync(dirname(file), { recursive: true });
@@ -479,6 +481,117 @@ test("an answer on the card is passed on only for the request the chat still has
 
   put({ turn: "working", ask: undefined });
   await core.model("no request", (m) => m.chats[CHAT].st === "work" && !m.chats[CHAT].gate);
+  assert.equal(await core.stop(), 0);
+  assert.equal(core.errors(), "");
+});
+
+test("a pinned chat that omp continues in a copy keeps its row, and what the user does there reaches that omp", async (t) => {
+  const paths = omp(t);
+  const agentDir = join(paths.home, "profiles", "work", "agent");
+  const old = writeChat(agentDir, { id: CHAT, cwd: PROJECT, title: "Save game design" });
+  const copy = writeChat(agentDir, { id: COPY, cwd: PROJECT, title: "Save game design", old: CHAT });
+  mkdirSync(paths.data);
+  writeFileSync(join(paths.data, "state.json"), JSON.stringify({ pins: [CHAT] }));
+  const put = (id, file, change) =>
+    writeFileSync(join(paths.home, "yan", "live", `${id}.json`), JSON.stringify({ v: 1, id, file, pid: process.pid, at: Date.now(), turn: "waiting", subs: 0, bg: [], ...change }));
+  const told = (name) => JSON.parse(readFileSync(join(paths.home, "yan", name), "utf8"));
+  put(COPY, copy, { ask: "ls", gate: { id: "p1", s: "Allow tool: bash\nls" } });
+  const core = startCore(t, paths);
+  core.send({ t: "hello", data: paths.data, lang: "en" });
+  core.send(live(copy));
+  const ready = await core.model("the request of the copy", (m) => m.status === "ready" && m.chats[CHAT]?.gate);
+  assert.deepEqual([ready.pins, ready.chats[CHAT].tab, COPY in ready.chats], [[CHAT], 7, false]);
+
+  core.ui("open", CHAT);
+  assert.deepEqual(await core.todo("focusTab"), { t: "do", op: "focusTab", tab: 7, pane: 9 });
+
+  core.ui("answer", CHAT, "p1", "1");
+  core.ui("resumes", CHAT, "1");
+  await core.model("the choice", (m) => m.chats[CHAT].resume === true);
+  assert.deepEqual(told(join("cmd", `${COPY}.answer.json`)), { v: 1, gate: "p1", yes: true });
+  assert.deepEqual(told("resume.json").own, { [CHAT]: true, [COPY]: true });
+  core.ui("resumes", CHAT, "");
+  await core.model("no choice", (m) => m.chats[CHAT].resume === undefined);
+  assert.deepEqual(told("resume.json").own, {});
+
+  core.ui("rename", CHAT, "New name");
+  await core.todo("renameTab");
+  assert.deepEqual(told(join("cmd", `${COPY}.json`)), { v: 1, rename: "New name" });
+  assert.deepEqual(readdirSync(join(paths.home, "yan", "cmd")).sort(), [`${COPY}.answer.json`, `${COPY}.json`]);
+
+  // The tab goes back to the first file, whose omp learns the name too.
+  put(CHAT, old, { ask: "Asked in the first file" });
+  core.send(live(old));
+  await core.model("the first file's question", (m) => m.chats[CHAT].line?.s === "Asked in the first file");
+  core.ui("rename", CHAT, "Newer name");
+  await core.todo("renameTab");
+  for (const id of [CHAT, COPY]) assert.deepEqual(told(join("cmd", `${id}.json`)), { v: 1, rename: "Newer name" });
+
+  assert.equal(await core.stop(), 0);
+  assert.equal(core.messages.some((message) => message.op === "open"), false);
+  assert.equal(core.errors(), "");
+});
+
+test("a cache from before copies were followed is read anew", async (t) => {
+  const paths = omp(t);
+  const agentDir = join(paths.home, "agent"), cacheFile = join(paths.data, "cache.json");
+  writeChat(agentDir, { id: CHAT, cwd: PROJECT, title: "First" });
+  writeChat(agentDir, { id: COPY, cwd: PROJECT, title: "First", old: CHAT });
+  const chats = async () => {
+    const core = startCore(t, paths);
+    core.send({ t: "hello", data: paths.data, lang: "en" });
+    const ready = await core.model("ready", (m) => m.status === "ready");
+    assert.equal(await core.stop(), 0);
+    return Object.keys(ready.chats);
+  };
+  assert.deepEqual(await chats(), [CHAT]);
+
+  // Version 5 has the same records without the link to the first file.
+  const cache = JSON.parse(readFileSync(cacheFile, "utf8"));
+  assert.equal(cache.chats.length, 2);
+  for (const chat of cache.chats) delete chat.continuationOf;
+  writeFileSync(cacheFile, JSON.stringify({ ...cache, v: 5 }));
+  assert.deepEqual(await chats(), [CHAT]);
+});
+
+test("a file that an agent names joins the list as soon as it is there, with one pass", async (t) => {
+  const paths = omp(t);
+  const agentDir = join(paths.home, "agent");
+  writeChat(agentDir, { id: CHAT, cwd: PROJECT, title: "First" });
+  const late = writeChat(agentDir, { id: LOST, cwd: PROJECT, title: "Written late" });
+  const aside = join(paths.home, "aside"), log = join(paths.home, "passes");
+  renameSync(late, aside);
+  writeFileSync(log, "");
+  // The timed pass over the chats never comes, the short timer comes often, and each pass leaves a mark.
+  const core = startCore(t, paths, `
+    import fs from "node:fs";
+    import { syncBuiltinESMExports } from "node:module";
+    const { appendFileSync, promises: { readdir } } = fs;
+    const every = setInterval;
+    globalThis.setInterval = (work, ms) => every(work, { 2000: 50, 5000: 2 ** 30 }[ms] ?? ms);
+    fs.promises.readdir = async (dir, ...rest) => {
+      if (String(dir) === ${JSON.stringify(join(agentDir, "sessions"))}) appendFileSync(${JSON.stringify(log)}, ".");
+      return readdir(dir, ...rest);
+    };
+    syncBuiltinESMExports();
+  `);
+  const passes = () => readFileSync(log, "utf8").length;
+  core.send({ t: "hello", data: paths.data, lang: "en" });
+  await core.model("ready", (m) => m.status === "ready" && m.chats[CHAT]);
+  assert.equal(passes(), 1);
+
+  core.send(live(writeChat(agentDir, { id: COPY, cwd: PROJECT, title: "First", old: CHAT })));
+  const joined = await core.model("the copy is the chat", (m) => m.chats[CHAT]?.tab === 7);
+  assert.deepEqual([COPY in joined.chats, passes()], [false, 2]);
+
+  core.send(live(late));
+  await core.model("a chat without a file", (m) => m.chats[LOST]?.tab === 7);
+  await pause(300);
+  assert.equal(passes(), 2, "a file that is not written yet starts no pass");
+  renameSync(aside, late);
+  await core.model("the written chat", (m) => m.chats[LOST].title === "Written late");
+  await pause(300);
+  assert.equal(passes(), 3);
   assert.equal(await core.stop(), 0);
   assert.equal(core.errors(), "");
 });
