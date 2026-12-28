@@ -253,6 +253,8 @@ html.tabs-v aside#sidebar:has(> .plugin-mount[data-plugin='yan'] .oc-root) ~ .to
 
 	.toast-sub {
 		flex: 1 0 100%;
+		min-width: 0;
+		overflow-wrap: anywhere;
 		max-width: none;
 		white-space: normal;
 	}
