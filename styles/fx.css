@@ -405,8 +405,16 @@
 .oc-ags {
 	display: inline-flex;
 	gap: 3px;
-	margin-right: 6px;
+	margin-inline-end: 6px;
 	vertical-align: 1.5px;
+}
+
+.oc-says > .oc-hg {
+	display: inline-block;
+	width: 11px;
+	height: 11px;
+	margin-inline-end: 4px;
+	vertical-align: -1.5px;
 }
 
 .oc-ags > i {

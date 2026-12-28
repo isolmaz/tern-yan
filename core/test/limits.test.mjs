@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
-import { attribute, paces, readAccounts, spendInWindow } from "../limits.mjs";
+import { attribute, paces, readAccounts as readNamed, spendInWindow } from "../limits.mjs";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -17,6 +17,14 @@ const TABLE = `CREATE TABLE IF NOT EXISTS usage_history (
 	window_label TEXT, used_fraction REAL, status TEXT, resets_at INTEGER)`;
 
 /** Creates one profile per entry of `profiles`, each with its own database holding the given rows. */
+/** What omp calls the logins it knows; Antigravity's is not among them. */
+const NAMES = {
+	anthropic: "Anthropic (Claude Pro/Max)",
+	"opencode-go": "OpenCode Go",
+	"openai-codex": "ChatGPT Plus/Pro (Codex Subscription)",
+};
+const readAccounts = (roots, now) => readNamed(roots, now, NAMES);
+
 function setup(t, profiles) {
 	const home = mkdtempSync(join(tmpdir(), "oc-limits-"));
 	t.after(() => rmSync(home, { recursive: true, force: true }));
@@ -75,7 +83,7 @@ test("merges one account used by two profiles, newest reading first", (t) => {
 	const { id, ...account } = accounts[0];
 	assert.match(id, /^anthropic:[0-9a-f]{8}$/);
 	assert.deepEqual(account, {
-		name: "Claude",
+		name: "Anthropic",
 		kind: "5h",
 		pct: 62,
 		reset: 120,
@@ -119,7 +127,7 @@ test("ignores custom rows, limits of a single model and accounts unseen for 14 d
 	assert.deepEqual(
 		accounts.map(({ name, kind, pct }) => [name, kind, pct]),
 		[
-			["Claude", "week", 40],
+			["Anthropic", "week", 40],
 			["OpenCode Go", "5h", 50],
 		],
 	);
@@ -139,7 +147,7 @@ test("a stale account goes after 3 days, one whose window still runs stays", (t)
 		accounts.map(({ name, stale, pct }) => [name, stale, pct]),
 		[
 			["OpenCode Go", true, undefined],
-			["Claude", undefined, 40],
+			["Anthropic", undefined, 40],
 		],
 	);
 	assert.equal(byProfile.get("default").size, 0);
@@ -162,7 +170,7 @@ test("accounts that share a name show up to two of their profiles", (t) => {
 	);
 	assert.deepEqual(
 		accounts.map((account) => account.name),
-		["Claude", "OpenCode Go (default)", "OpenCode Go (team, side)", "OpenCode Go (work, lab +2)"],
+		["Anthropic", "OpenCode Go (default)", "OpenCode Go (team, side)", "OpenCode Go (work, lab +2)"],
 	);
 });
 
@@ -172,7 +180,7 @@ test("two accounts of one provider in one profile keep their numbers", (t) => {
 	const named = (rows) =>
 		readAccounts(setup(t, { default: rows }), NOW).accounts.map(({ id, name }) => `${id} ${name}`).sort();
 	const names = named([one, two]);
-	assert.deepEqual(names.map((text) => text.slice(text.indexOf(" ") + 1)), ["Claude (default)", "Claude (default) 2"]);
+	assert.deepEqual(names.map((text) => text.slice(text.indexOf(" ") + 1)), ["Anthropic (default)", "Anthropic (default) 2"]);
 	assert.deepEqual(named([{ ...two, at: NOW - 20 * MINUTE }, one]), names, "read in the other order");
 });
 
@@ -208,7 +216,7 @@ test("Antigravity reports its shared Claude & GPT limit, other providers their f
 	assert.deepEqual(
 		accounts.map(({ name, kind, pct }) => [name, kind, pct]),
 		[
-			["Antigravity", "5h", 30],
+			["google-antigravity", "5h", 30],
 			["cursor", "month", 70],
 		],
 	);
@@ -256,6 +264,21 @@ test("gives no time to full without a rising trend that ends before the reset", 
 	assert.equal(eta(five(NOW - 4 * MINUTE, 0.4, resets), half), undefined);
 	assert.equal(eta(five(NOW - 30 * MINUTE, 0.1, NOW - 10 * MINUTE), half), undefined);
 	assert.equal(eta(half), undefined);
+});
+
+test("tells what part of the limit goes unused at the current pace", (t) => {
+	const resets = NOW + 100 * MINUTE;
+	const outlook = (...rows) => {
+		const { eta, unused } = only(t, rows);
+		return { eta, unused };
+	};
+	const half = five(NOW, 0.5, resets);
+	assert.deepEqual(outlook(five(NOW - 30 * MINUTE, 0.44, resets), half), { eta: undefined, unused: 30 });
+	assert.deepEqual(outlook(five(NOW - 40 * MINUTE, 0.44, resets), five(NOW - 10 * MINUTE, 0.5, resets)), { eta: undefined, unused: 28 });
+	assert.deepEqual(outlook(five(NOW - 30 * MINUTE, 0.5, resets), half), { eta: undefined, unused: 50 });
+	assert.deepEqual(outlook(five(NOW - 30 * MINUTE, 0.3, resets), half), { eta: 75, unused: undefined });
+	assert.deepEqual(outlook(half), { eta: undefined, unused: undefined });
+	assert.deepEqual(outlook(five(NOW - 30 * MINUTE, 0.9, resets), five(NOW, 1, resets)), { eta: undefined, unused: undefined });
 });
 
 test("skips a missing or locked database for this round", (t) => {
@@ -331,7 +354,7 @@ test("a chat on several accounts reports the highest use, and a stale account on
 		NOW,
 	);
 	const idOf = (name) => accounts.find((account) => account.name === name).id;
-	assert.deepEqual(result.get("both"), { acct: idOf("Codex"), cost: 9, use: 80 });
+	assert.deepEqual(result.get("both"), { acct: idOf("ChatGPT Plus/Pro"), cost: 9, use: 80 });
 	assert.deepEqual(result.get("stale"), { acct: idOf("OpenCode Go"), cost: 3 });
 });
 

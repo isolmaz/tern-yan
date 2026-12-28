@@ -1,4 +1,5 @@
 local fx = require("fx")
+local peek = require("peek")
 
 local kit = tern.kit
 
@@ -20,6 +21,7 @@ local DRAG_PX = 5
 
 -- Sizes in list.css; the UI cannot measure what it drew.
 local ROW, TALL, HEAD, FRAME, CUT = 32, 50, 30, 40, 9
+local DENSE_ROW, DENSE_TALL = 26, 43
 local MIN_PANE = 70
 -- Tern stops a call that takes 50 ms, so one pass fills this many changed rows and the next passes fill the rest.
 local BATCH = 50
@@ -72,6 +74,8 @@ local projectIds: { string } = {}
 -- The rows from top to bottom; `at` holds a row's place, or for a pane or group the number of rows above it.
 local stops: { string } = {}
 local at: { [string]: number } = {}
+-- The rows with two lines.
+local tall: { [string]: boolean } = {}
 
 local tokens: { [string]: string } = {}
 local tokenCount = 0
@@ -250,6 +254,12 @@ local NAME_ON = table.freeze({
 })
 
 local ROW_ON = table.freeze({
+	pointerenter = function(_, ev, node)
+		peek.enter(c, chatOf[node.key], ev)
+	end,
+	pointerleave = function(_, _, node)
+		peek.leave(chatOf[node.key])
+	end,
 	click = function(_, ev, node)
 		-- The second click of a double-click: the row may already be another chat's.
 		if ev.clicks > 1 then
@@ -461,6 +471,7 @@ local PANES_ON = {
 	end,
 	pointerleave = function()
 		over, pick = false, false
+		peek.done()
 		if sizing then
 			endSizing(true)
 		elseif waiting then
@@ -469,6 +480,10 @@ local PANES_ON = {
 	end,
 	pointerdown = function(_, ev)
 		pressY = ev.y
+		peek.hide()
+	end,
+	wheel = function()
+		peek.hide()
 	end,
 }
 local ALL_ON = table.clone(PANES_ON)
@@ -540,7 +555,13 @@ local function speaks(chat): boolean
 	local st, opts, s = chat.st, c.m.opts, c.s
 	local brief = opts.dense and not chat.pin
 	if st == "work" then
+		if chat.resumeIn then
+			return true
+		end
 		return opts.subs and not brief and (chat.subs or 0) > 0
+	end
+	if st == "err" and not chat.line then
+		return true
 	end
 	if not LIVE[st] or not chat.line then
 		return false
@@ -579,7 +600,7 @@ local function drawRow(parent, id: string, look)
 	end
 	local st, live = chat.st, LIVE[chat.st]
 	local sel, naming = m.sel == id, c.s.rename == id
-	local title = if pending.id == id then pending.title else chat.title or c.t("list.untitled")
+	local title = if pending.id == id then pending.title else chat.title or c.t("list.newChat")
 	local where = if look.where
 		then chat.pname or c.t(if chat.missing then "list.missing" else "list.noProject")
 		else nil
@@ -624,7 +645,8 @@ local function drawRow(parent, id: string, look)
 		class = if shown and not shown[id] then class .. " oc-born" else class,
 		role = "button",
 		tabindex = "0",
-		title = title,
+		-- The hover card shows the whole title.
+		title = if opts.peek and not chat.term then nil else title,
 		["aria-label"] = label,
 		["aria-current"] = sel,
 		drag = drag,
@@ -634,6 +656,7 @@ local function drawRow(parent, id: string, look)
 	chatOf[node.key] = id
 	table.insert(stops, node.key)
 	at[node.key] = #stops
+	tall[node.key] = says or where ~= nil
 
 	local dep = table.concat({
 		stamp,
@@ -647,7 +670,8 @@ local function drawRow(parent, id: string, look)
 		chat.color or "",
 		chat.use or "",
 		chat.subs or "",
-		if chat.line then chat.line.s else "",
+		chat.resumeIn or "",
+		if chat.line then chat.line.k .. chat.line.s else "",
 		if chat.tab then "tab" else "",
 		if naming then "naming" else "",
 		if sel and gliding then "gliding" else "",
@@ -733,8 +757,8 @@ local function drawRow(parent, id: string, look)
 				type = "button",
 				class = "oc-ib",
 				tabindex = "-1",
-				title = c.t("list.close"),
-				["aria-label"] = c.t("list.close"),
+				title = c.m.words.labels.close_tab,
+				["aria-label"] = c.m.words.labels.close_tab,
 			}),
 			"icon",
 			"x"
@@ -786,11 +810,11 @@ local function drawMore(parent, key: string, more: number, ids: { string }, cut:
 
 	if cut > 0 then
 		-- Rows without room are reached by searching.
-		button("cut", c.t("list.more", { n = more + cut }), function()
+		button("cut", c.t("list.more", { n = c.num(more + cut) }), function()
 			c.set({ find = true })
 		end)
 	elseif more > 0 then
-		button("more", c.t("list.more", { n = more }), toggle)
+		button("more", c.t("list.more", { n = c.num(more) }), toggle)
 	end
 	if more > 0 then
 		return
@@ -854,13 +878,13 @@ local function drawHead(group, key: string, name: string, open: boolean, count: 
 			for _, chat in SUMMARY do
 				local n = project.sum[chat.st]
 				if n > 0 then
-					local mark = kit.el(sum, chat.st, "span", { title = n .. " · " .. c.t("list." .. chat.st) })
+					local mark = kit.el(sum, chat.st, "span", { title = c.num(n) .. " · " .. c.t("list." .. chat.st) })
 					fx.glyph(c, mark, "mark", chat)
-					kit.el(mark, "n", "span", { text = n })
+					kit.el(mark, "n", "span", { text = c.num(n) })
 				end
 			end
 		else
-			kit.el(sum, "n", "span", { text = count })
+			kit.el(sum, "n", "span", { text = count and c.num(count) })
 		end
 	end
 	if project then
@@ -1027,7 +1051,7 @@ local function drawProjects(byId)
 		kit.el(head, "frozen", "button", {
 			type = "button",
 			class = "oc-frozen",
-			text = c.t("list.closeFrozen", { n = m.frozen }),
+			text = c.t("list.closeFrozen", { n = c.num(m.frozen) }),
 			on = {
 				click = function()
 					c.set({ dialog = { kind = "closeFrozen" } })
@@ -1187,7 +1211,7 @@ local function drawSearch(root, search)
 	local head = kit.el(scroll, "sec", "div", { class = "oc-sec oc-found", role = "status" })
 	kit.el(head, "name", "span", {
 		class = "oc-sec-nm",
-		text = c.t(if n == 1 then "list.result" else "list.results", { n = n }),
+		text = c.t("list.results", { n = n }),
 	})
 	if #search.ids == 0 then
 		kit.el(scroll, "empty", "div", { class = "oc-empty", text = c.t("list.noResults") })
@@ -1204,7 +1228,7 @@ local function drawAttention(root)
 			any = true
 			local head = kit.el(scroll, "sec:" .. group.st, "div", { class = "oc-sec oc-sub", motion = moves })
 			kit.el(head, "name", "span", { class = "oc-sec-nm", text = c.t("list." .. group.st) })
-			kit.el(head, "n", "span", { class = "oc-sec-n", text = #group.ids })
+			kit.el(head, "n", "span", { class = "oc-sec-n", text = c.num(#group.ids) })
 			drawRows(scroll, "rows:" .. group.st, settle("!" .. group.st, group.ids), FOUND_ROWS)
 		end
 	end
@@ -1358,7 +1382,7 @@ function list.render(context, parent)
 	-- While a divider moves, everything under it follows at once.
 	moves = if animated and not sizing then FLIP else nil
 	stamp = table.concat({
-		m.lang,
+		m.words.tag,
 		tostring(m.motion),
 		tostring(opts.fxAll),
 		tostring(opts.fxState),
@@ -1386,7 +1410,7 @@ function list.render(context, parent)
 	holding, drawing, filling = {}, {}, {}
 	room, behind = BATCH, false
 	chatOf, headOf, groupOf, zones = {}, {}, {}, {}
-	stops, at = {}, {}
+	stops, at, tall = {}, {}, {}
 
 	local root = kit.el(parent, "list", "div", { class = "oc-list" })
 	drawNav(root)
@@ -1400,6 +1424,16 @@ function list.render(context, parent)
 	if note then
 		kit.el(root, "note", "div", { class = "oc-list-note", role = "status", text = note, motion = moves })
 	end
+
+	peek.render(c, parent, function(id)
+		local key = rowKey(id)
+		if not at[key] then
+			return nil
+		elseif opts.dense then
+			return key, if tall[key] then DENSE_TALL else DENSE_ROW
+		end
+		return key, if tall[key] then TALL else ROW
+	end)
 
 	held, filled = holding, filling
 	if behind and not catching then

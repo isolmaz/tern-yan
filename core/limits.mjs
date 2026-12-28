@@ -18,14 +18,6 @@ const AHEAD = 5 * HOUR;
 // Providers report the same reset time a few seconds apart.
 const SAME_RESET = MINUTE;
 
-const NAMES = {
-	anthropic: "Claude",
-	stencil: "omp pass",
-	"opencode-go": "OpenCode Go",
-	"openai-codex": "Codex",
-	"google-antigravity": "Antigravity",
-};
-
 const ROWS = `
 	SELECT recorded_at, provider, account_key, limit_id, window_label, used_fraction, resets_at
 	FROM usage_history
@@ -71,17 +63,20 @@ function outranks(row, other) {
 	return row.used_fraction > other.used_fraction;
 }
 
-/** Minutes until the limit is full at the pace of the latest samples, or undefined when it resets first. */
-function fullIn(rows, now) {
+/**
+ * Where the pace of the latest samples leads: `eta`, the minutes until the limit is full, or `unused`, the percent of it
+ * that is left when it resets. Neither without samples to tell a pace from.
+ */
+function outlook(rows, now) {
 	const last = rows.at(-1);
-	if (last.resets_at === null || last.used_fraction >= 1 || now - last.recorded_at > PACE_SPAN) return undefined;
+	if (last.resets_at === null || last.used_fraction >= 1 || now - last.recorded_at > PACE_SPAN) return {};
 	const samples = rows.filter(
 		(row) =>
 			row.resets_at !== null &&
 			Math.abs(row.resets_at - last.resets_at) <= SAME_RESET &&
 			last.recorded_at - row.recorded_at <= PACE_SPAN,
 	);
-	if (last.recorded_at - samples[0].recorded_at < PACE_MIN_SPAN) return undefined;
+	if (last.recorded_at - samples[0].recorded_at < PACE_MIN_SPAN) return {};
 	let meanAt = 0;
 	let meanUsed = 0;
 	for (const row of samples) {
@@ -95,10 +90,11 @@ function fullIn(rows, now) {
 		covariance += offset * (row.used_fraction - meanUsed);
 		variance += offset * offset;
 	}
-	const slope = covariance / variance;
-	if (slope <= 0) return undefined;
-	const fullAt = last.recorded_at + (1 - last.used_fraction) / slope;
-	return fullAt < last.resets_at ? Math.max(0, Math.round((fullAt - now) / MINUTE)) : undefined;
+	const slope = Math.max(0, covariance / variance);
+	const left = 1 - last.used_fraction;
+	const unused = left - slope * (last.resets_at - last.recorded_at);
+	if (unused >= 0) return { unused: percent(unused) };
+	return { eta: Math.max(0, Math.round((last.recorded_at + left / slope - now) / MINUTE)) };
 }
 
 /** How much of the limit went between two moments: one {from, to, used} per window read in the last 3 days. */
@@ -124,7 +120,7 @@ function usedSpans(rows, kind, now) {
 	return spans;
 }
 
-function describe(id, { provider, profiles, limits }, now) {
+function describe(id, { provider, profiles, limits }, names, now) {
 	const windows = {};
 	for (const rows of limits.values()) rows.sort((a, b) => a.recorded_at - b.recorded_at);
 	const newest = Math.max(...Array.from(limits.values(), (rows) => rows.at(-1).recorded_at));
@@ -140,7 +136,8 @@ function describe(id, { provider, profiles, limits }, now) {
 	const spans = usedSpans(windows[kind], kind, now);
 	const account = {
 		id,
-		name: NAMES[provider] ?? provider,
+		// omp names a login: `Anthropic (Claude Pro/Max)`.
+		name: names[provider]?.replace(/\s*\(.*$/, "") || provider,
 		kind,
 		seen: Math.max(0, Math.floor((now - last.recorded_at) / MINUTE)),
 		level: 0,
@@ -154,8 +151,7 @@ function describe(id, { provider, profiles, limits }, now) {
 		account.pct = percent(last.used_fraction);
 		account.level = account.pct >= 90 ? 2 : account.pct >= 60 ? 1 : 0;
 		if (last.resets_at !== null) account.reset = Math.ceil((end - now) / MINUTE);
-		const eta = fullIn(windows[kind], now);
-		if (eta !== undefined) account.eta = eta;
+		Object.assign(account, outlook(windows[kind], now));
 	}
 	const week = kind === "5h" && windows.week?.at(-1);
 	if (week && endsAt(week, "week") > now) account.week = percent(week.used_fraction);
@@ -189,8 +185,9 @@ function tellApart(accounts) {
  * whose window has reset goes after 3 days without a new reading, from both.
  * `windowStart` (ms) is where the main window began; for a stale account, the earliest its next one can have.
  * `spans` holds what `paces` needs to turn spending into a part of the limit, by account id.
+ * `names` are the providers as omp calls them.
  */
-export function readAccounts(roots, now) {
+export function readAccounts(roots, now, names = {}) {
 	const found = new Map();
 	const byProfile = new Map();
 	for (const { id: profile, dir } of roots) {
@@ -214,7 +211,7 @@ export function readAccounts(roots, now) {
 	const accounts = [];
 	const spans = new Map();
 	for (const [id, limits] of found) {
-		const described = describe(id, limits, now);
+		const described = describe(id, limits, names, now);
 		if (described.account.stale && described.account.seen >= STALE_KEPT / MINUTE) continue;
 		accounts.push(described.account);
 		spans.set(id, described.spans);

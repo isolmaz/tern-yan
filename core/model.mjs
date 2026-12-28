@@ -8,17 +8,19 @@ const LINE_CAP = 160;
 const HEAT = { early: [5, 15, 30], normal: [10, 25, 45], late: [20, 40, 60] };
 const COLD = { early: [30, 120, 480], normal: [60, 360, 1440], late: [180, 720, 2880] };
 const ATTENTION = ["wait", "err", "done", "work", "bg"];
-const ACCOUNT = ["id", "name", "kind", "pct", "reset", "week", "eta", "seen", "level", "profiles"];
+const ACCOUNT = ["id", "name", "kind", "pct", "reset", "week", "eta", "unused", "seen", "level", "profiles"];
 
-const titles = new Intl.Collator("tr");
+const collators = new Map(); // Tern's language -> its alphabet
+function alphabet(lang) {
+  if (!collators.has(lang)) collators.set(lang, new Intl.Collator(lang));
+  return collators.get(lang);
+}
 const reach = (steps, value) => steps.filter((step) => value >= step).length;
 const pathKey = (path) => path.replaceAll("/", "\\").toLowerCase();
 const baseName = (path) => path.slice(Math.max(path.lastIndexOf("\\"), path.lastIndexOf("/")) + 1) || path;
 /** A folder without a trailing separator, in the system's own writing: only Windows paths get `\`. */
 const folderPath = (cwd) =>
   (/^([a-z]:|[\\/]{2})/i.test(cwd) ? cwd.replaceAll("/", "\\") : cwd).replace(/(?<=[^:\\/])[\\/]+$/, "");
-
-export const say = (lang, tr, en) => lang === "tr" ? tr : en;
 
 export const fold = (text) => text.normalize("NFC").replace(/[Iıİ]/g, "i").toLowerCase();
 
@@ -89,12 +91,15 @@ function status(agent, live, mark, opts) {
   return mark ? (mark.r === "failed" ? "err" : "done") : "idle";
 }
 
-const plain = (markdown) => markdown?.trim().replace(/^(?:#{1,6}\s+|>\s*|[-*]\s+)+/, "").replace(/`+|\*\*+/g, "").replace(/\*(?=\S)(.+?)(?<=\S)\*/g, "$1");
+const plain = (markdown) => markdown?.trim().replace(/^(?:#{1,6}\s+|>\s*|[-*]\s+)+/, "").replace(/`+|\*\*+/g, "").replace(/\*(?=\S)([^*\n]+)(?<=\S)\*/g, "$1");
 
-function lineOf(st, live, opts, lang) {
+/** The running text of an answer: without its tables, code fences and rules. */
+export const prose = (markdown) => markdown.split("\n").filter((line) => !/^\s*(?:\||```|~~~|:::|[-*_]{3,}\s*$)/.test(line)).map(plain).filter(Boolean).join(" ");
+
+function lineOf(st, live, opts) {
   const [k, raw] = {
-    wait: ["ask", opts.ask && live?.ask],
-    err: ["err", live?.err || say(lang, "Yanıt yarım kaldı", "The reply was cut off")],
+    wait: [live?.plan ? "plan" : "ask", opts.ask && live?.ask],
+    err: ["err", live?.err],
     done: ["done", plain(live?.done)],
     bg: ["bg", live?.bg?.map((job) => job.label).join(", ")],
   }[st] ?? [];
@@ -112,9 +117,9 @@ function sleeps(nap, st, now, opts) {
 const rank = (row) => row.st === "wait" ? 0 : row.open ? 1 : 2;
 const byActivity = (a, b) => b.activity - a.activity || (a.id < b.id ? -1 : 1);
 const byRecent = (a, b) => rank(a) - rank(b) || byActivity(a, b);
-const byTitle = (a, b) => titles.compare(a.title, b.title) || byActivity(a, b);
-const byProjectActivity = (a, b) => b.activity - a.activity || titles.compare(a.name, b.name) || (a.id < b.id ? -1 : 1);
-const byProjectName = (a, b) => titles.compare(a.name, b.name) || (a.id < b.id ? -1 : 1);
+const byTitle = (titles) => (a, b) => titles.compare(a.title ?? "", b.title ?? "") || byActivity(a, b);
+const byProjectName = (titles) => (a, b) => titles.compare(a.name, b.name) || (a.id < b.id ? -1 : 1);
+const byProjectActivity = (titles) => (a, b) => b.activity - a.activity || byProjectName(titles)(a, b);
 
 // Ids that were never placed come first, in the fallback order.
 function byHand(order, fallback) {
@@ -167,13 +172,14 @@ export function survey(input) {
     let place = placeOf(session.cwd);
     if (place.kind === "missing" && state.folders[id]) place = placeOf(state.folders[id]);
     const row = {
-      id, title: state.names[id] || live?.title || session.title || say(lang, "Yeni sohbet", "New chat"),
+      id, title: state.names[id] || live?.title || session.title || undefined,
       st, prof: session.prof, file: session.file, cwd: place.path, kind: place.kind, open: !!agent, elsewhere, activity,
       pane: agent?.pane, runs: st === "wait" || st === "work" || st === "bg" || live?.bg?.length > 0,
       age: Math.max(0, Math.floor((now - activity) / MINUTE)),
       subs: opts.subs && live?.subs > 0 ? live.subs : 0,
-      line: lineOf(st, live, opts, lang),
-      acct: heat?.acct, use: heat?.use, cost: spent?.cost ?? 0,
+      line: lineOf(st, live, opts),
+      resume: state.resumes[id], resumeIn: st === "work" && live?.until > now ? Math.ceil((live.until - now) / MINUTE) : 0,
+      acct: heat?.acct, use: heat?.use, cost: spent?.cost ?? 0, live,
     };
     if (place.kind === "missing") row.pname = place.name;
     if (place.kind === "project") {
@@ -189,7 +195,9 @@ export function survey(input) {
   for (const [id, agent] of open) {
     if (rows.has(id)) continue;
     const prof = /[\\/]profiles[\\/]([^\\/]+)[\\/]agent[\\/]/.exec(agent.file)?.[1] ?? "default";
-    addChat(id, { file: agent.file, prof, cwd: agent.cwd ?? input.home, title: null, lastAt: now }, agent);
+    // omp writes the chat's file with the first answer. Until then its own folder counts, which Tern may not know yet.
+    const cwd = lives.get(id)?.cwd ?? agent.cwd ?? input.home;
+    addChat(id, { file: agent.file, prof, cwd, title: null, lastAt: now }, agent);
   }
 
   // A terminal belongs to the closest project folder that holds it; it never makes a project of its own.
@@ -227,12 +235,13 @@ export function survey(input) {
     const parent = baseName(project.path.slice(0, -project.name.length - 1));
     if (parent) project.name = `${parent}/${project.name}`;
   }
-  projects.sort(opts.projSort === "az" ? byProjectName : opts.projSort === "manual" ? byHand(state.projects, byProjectActivity) : byProjectActivity);
+  const titles = alphabet(lang), lively = byProjectActivity(titles);
+  projects.sort(opts.projSort === "az" ? byProjectName(titles) : opts.projSort === "manual" ? byHand(state.projects, lively) : lively);
 
   let total = 0;
   for (const { cost } of limits.spend.values()) total += cost;
   for (const group of groups.values()) {
-    group.rows.sort(opts.chatSort === "az" ? byTitle : opts.chatSort === "manual" ? byHand(state.chats[group.id] ?? [], byRecent) : byRecent);
+    group.rows.sort(opts.chatSort === "az" ? byTitle(titles) : opts.chatSort === "manual" ? byHand(state.chats[group.id] ?? [], byRecent) : byRecent);
     group.list = group.rows.filter((row) => row.listed && !row.pin);
     group.ids = group.list.map((row) => row.id);
     if (opts.limit >= 0 && !state.view.more[group.id]) {
@@ -277,6 +286,17 @@ export function survey(input) {
   };
 }
 
+/** What Ctrl+1 to 9 count, from top to bottom: the pins, then the open chats and terminals that nothing folds away. */
+export function numbered(view, { shut, folds }) {
+  const open = (group) => group.list.filter((row) => row.open);
+  return [
+    ...(shut.pin ? [] : view.pins),
+    ...(shut.proj ? [] : view.projects.filter((p) => folds[p.id]).flatMap(open)),
+    ...(shut.loose ? [] : open(view.groups.get("#loose"))),
+    ...(shut.loose || !folds["#missing"] ? [] : open(view.groups.get("#missing"))),
+  ];
+}
+
 /** Tern's tab ids in the order the sidebar shows them; tabs it does not show keep their order at the end. */
 export function tabOrder(view, win) {
   const ids = new Set();
@@ -287,7 +307,8 @@ export function tabOrder(view, win) {
 }
 
 function printChat(row, now) {
-  const chat = { id: row.id, title: row.title, st: row.st, prof: row.prof };
+  const chat = { id: row.id, st: row.st, prof: row.prof };
+  if (row.title) chat.title = row.title;
   if (row.p) chat.p = row.p;
   if (row.pname) chat.pname = row.pname;
   chat.age = row.age;
@@ -298,6 +319,8 @@ function printChat(row, now) {
   if (row.ask) chat.ask = true;
   if (row.subs) chat.subs = row.subs;
   if (row.line) chat.line = row.line;
+  if (row.resume !== undefined) chat.resume = row.resume;
+  if (row.resumeIn) chat.resumeIn = row.resumeIn;
   if (row.use) chat.use = row.use;
   if (row.acct) chat.acct = row.acct;
   if (row.hot) chat.hot = row.hot;
@@ -306,6 +329,23 @@ function printChat(row, now) {
   if (row.asleep) chat.until = row.nap.until === "reply" ? -1 : Math.ceil((row.nap.until - now) / MINUTE);
   if (row.kind === "missing") chat.missing = true;
   return chat;
+}
+
+/** The facts of the hover card. `seen` is what `readPeek` found in the chat's file. */
+function printPeek(row, seen, { now, sessions, state: { opts } }) {
+  const { live, st } = row, out = { id: row.id, min: row.age };
+  const [k, s] = st === "wait" ? [live?.plan ? "plan" : "ask", live?.ask] : st === "err" ? ["err", live?.err] : ["said", opts.peekSays && seen.says];
+  if (s || k === "err") out.says = { k, s: s || undefined };
+  if (st === "work" && seen.turnAt) out.min = Math.max(0, Math.floor((now - seen.turnAt) / MINUTE));
+  if (live?.mem) Object.assign(out, { used: live.mem.used, max: live.mem.max });
+  else if (seen.used) Object.assign(out, { used: seen.used, max: seen.max });
+  const cost = sessions.get(row.id)?.cost;
+  if (cost >= 0.005) out.cost = Math.round(cost * 100) / 100;
+  if (seen.model) out.model = seen.model;
+  if (seen.effort) out.effort = seen.effort;
+  if (seen.tasks) out.tasks = seen.tasks;
+  if (row.subs && live?.who?.length) out.who = live.who;
+  return out;
 }
 
 function printAccount(account) {
@@ -328,7 +368,7 @@ export function buildModel(input, view = survey(input)) {
   for (const { prof } of input.sessions.values()) counts.set(prof, (counts.get(prof) ?? 0) + 1);
   const acct = limits.uses.get(view.profile);
   const model = {
-    rev: 0, lang: input.lang, motion: input.motion, status: input.status,
+    rev: 0, motion: input.motion, status: input.status,
     opts: { ...state.opts }, profile: view.profile,
     tern: input.win?.tern ?? { theme: "", font: "", size: 14, width: 0 },
     profiles: input.profiles.map(({ id }) => {
@@ -345,7 +385,9 @@ export function buildModel(input, view = survey(input)) {
   model.projects = view.projects.filter((p) => !state.hideProjects[p.id] && p.rows.some((row) => !row.hidden)).map((p) => {
     const sum = { wait: 0, err: 0, done: 0, work: 0 };
     for (const { st } of p.list) if (st in sum) sum[st]++;
-    return { id: p.id, name: p.name, path: p.path, open: !!state.folds[p.id], ...counted(p), sum, blaze: p.blaze, running: p.running, share: p.share };
+    const project = { id: p.id, name: p.name, path: p.path, open: !!state.folds[p.id], ...counted(p), sum, blaze: p.blaze, running: p.running, share: p.share };
+    if (state.resumes[p.id] !== undefined) project.resume = state.resumes[p.id];
+    return project;
   });
   const missing = view.groups.get("#missing");
   model.loose = counted(view.groups.get("#loose"));
@@ -360,8 +402,13 @@ export function buildModel(input, view = survey(input)) {
   if (need) model.need = need.id;
   const { q } = state.view;
   if (q) {
-    const wanted = fold(q), hits = [...view.rows.values()].filter((row) => fold(`${row.title} ${row.pname ?? ""}`).includes(wanted)).sort(byRecent);
+    const wanted = fold(q), hits = [...view.rows.values()].filter((row) => fold(`${row.title ?? ""} ${row.pname ?? ""}`).includes(wanted)).sort(byRecent);
     model.search = { q, ids: idsOf(hits.slice(0, SEARCH_CAP)), total: hits.length };
+  }
+  const peeked = input.peek && view.rows.get(input.peek.id);
+  if (peeked) {
+    refer([peeked.id]);
+    model.peek = printPeek(peeked, input.peek.seen, input);
   }
   model.frozen = view.frozen.length;
   model.hidden = {

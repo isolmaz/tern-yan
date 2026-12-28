@@ -23,8 +23,9 @@ end
 local function draw(c, parent, chat, class: string?)
 	local k = c.k
 	local leaving = class == "oc-leaving"
-	local question = if chat.line and chat.line.k == "ask" then chat.line.s else nil
-	local title = chat.title or c.t("shell.untitled")
+	local line = chat.line
+	local question = if line and (line.k == "ask" or line.k == "plan") then fx.said(c, line) else nil
+	local title = chat.title or c.t("list.newChat")
 	local answer = c.t("shell.answer")
 	local node = k.el(parent, "need:" .. chat.id, "button", {
 		type = "button",
@@ -60,7 +61,7 @@ local function draw(c, parent, chat, class: string?)
 	end
 
 	local meta = k.el(node, "meta", "span", { class = "oc-need-m" })
-	local where = chat.pname or c.t(if chat.missing then "shell.missing" else "shell.noProject")
+	local where = chat.pname or c.t(if chat.missing then "list.missing" else "list.noProject")
 	k.el(meta, "where", "span", { class = "oc-need-p", text = where .. " · " .. chat.prof })
 	k.el(meta, "answer", "span", { class = "oc-need-go", text = answer })
 end

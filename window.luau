@@ -8,51 +8,7 @@ local SOON_MS, LATER_MS, REREAD_MS = 50, 500, 5000
 local RETRY_MS = { 1000, 3000, 10000 }
 local FAILURES_MS = 60000
 
-tern.i18n.load({
-	en = {
-		cmd = {
-			next = "Next waiting chat",
-			search = "Search chats",
-			attention = "Chats that need attention",
-			settings = "Sidebar settings",
-			new = "New chat",
-			native = "Switch between chats and Tern’s own list",
-		},
-		back = "Back to our list",
-		back_how = "{keys} brings the chat list back.",
-		native = "Tern’s own list is showing",
-		core_down = "The chat list stopped working",
-		stopped = "The chat list stopped. Tern’s own list is back.",
-		side_only = "The chat list needs vertical tabs",
-		locked = "This session is locked",
-		locked_how = "Unlock the session to close its tabs.",
-		unsaved = "This tab has unsaved changes",
-		unsaved_how = "Save or revert them, then close it again.",
-		no_folder = "This folder does not exist",
-	},
-	tr = {
-		cmd = {
-			next = "Sonraki bekleyen sohbet",
-			search = "Sohbetlerde ara",
-			attention = "İlgi bekleyen sohbetler",
-			settings = "Çubuk ayarları",
-			new = "Yeni sohbet",
-			native = "Sohbetler ve Tern’in kendi listesi arasında geç",
-		},
-		back = "Bizim listeye dön",
-		back_how = "{keys} sohbet listesini geri getirir.",
-		native = "Tern’in kendi listesi açık",
-		core_down = "Sohbet listesi çalışmayı durdurdu",
-		stopped = "Sohbet listesi durdu. Tern’in kendi listesi geri geldi.",
-		side_only = "Sohbet listesi için sekmeler yanda olmalı",
-		locked = "Bu oturum kilitli",
-		locked_how = "Sekmelerini kapatmak için oturumun kilidini aç.",
-		unsaved = "Bu sekmede kaydedilmemiş değişiklik var",
-		unsaved_how = "Kaydet ya da geri al, sonra yeniden kapat.",
-		no_folder = "Böyle bir klasör yok",
-	},
-})
-local t = tern.i18n.t
+local i18n = tern.i18n
 
 local KEYS_OF = {
 	new_tab = "tab",
@@ -65,6 +21,23 @@ local KEYS_OF = {
 	[ACTION .. "new"] = "new",
 	[ACTION .. "settings"] = "settings",
 	[ACTION .. "native"] = "native",
+}
+for n = 1, 9 do
+	KEYS_OF[ACTION .. "go" .. n] = "go"
+end
+-- Rows of our menus that run a command of Tern carry Tern's own name for it.
+local LABELLED = {
+	new_tab = true,
+	close_tab = true,
+	rename_tab = true,
+	copy_session_link = true,
+	move_pane_to_session = true,
+	move_tab_to_window = true,
+	theme = true,
+	switch_host = true,
+	check_for_updates = true,
+	reload_plugins = true,
+	help = true,
 }
 local MAC = tern.runtime.os == "macos"
 local KEY_WORDS = {
@@ -99,8 +72,79 @@ local due = 0
 local agentAt: { [number]: any } = {} -- pane -> its row in the last `live`
 local titled: { [number]: string } = {} -- tab -> the name `open` gave it, until omp titles it
 
-local function lang(): string
-	return if string.sub(tern.i18n.locale(), 1, 2) == "tr" then "tr" else "en"
+-- A message for the window; the catalogs keep these under `win`.
+local function say(key: string, args: { [string]: any }?): string
+	return i18n.t("win.say." .. key, args)
+end
+
+-- A bundle can only look messages up, so Tern writes the spans, percentages and command names for it here.
+local words: any
+
+local digits: { [string]: string } = {}
+
+-- Tern writes some spans with Latin digits in a language that has its own.
+local function age(minutes: number): string
+	return (string.gsub(i18n.ago(0, { now = minutes * 60 }), "%d", digits))
+end
+
+-- With the smaller unit after the larger one, as `c.span` of the bundle writes it.
+local function span(minutes: number): string
+	minutes = math.max(minutes, 1)
+	local i = #words.at
+	while words.at[i] > minutes do
+		i -= 1
+	end
+	local rest = minutes - words.at[i]
+	return if rest >= 1 then words.spans[i] .. " " .. age(rest) else words.spans[i]
+end
+
+local function percent(n: number): string
+	return i18n.number(n / 100, { percent = true })
+end
+
+local function readWords()
+	local at, spans = {}, {}
+	for n = 0, 9 do
+		digits[tostring(n)] = i18n.number(n)
+	end
+	local function learn(minutes: number)
+		local text = age(minutes)
+		if text ~= spans[#spans] then
+			table.insert(at, minutes)
+			table.insert(spans, text)
+		end
+	end
+	for n = 0, 59 do
+		learn(n)
+	end
+	for n = 1, 23 do
+		learn(n * 60)
+	end
+	for n = 1, 366 do
+		learn(n * 1440)
+	end
+	for n = 2, 10 do
+		learn(n * 525960)
+	end
+	words = {
+		tag = i18n.locale(),
+		rtl = i18n.dir() == "rtl",
+		at = at,
+		spans = spans,
+		digits = digits,
+		-- What stands before and after the number: "%" and "" in Turkish.
+		percent = string.split(percent(1), digits["1"]),
+		point = string.sub(i18n.number(1.5, { decimals = 1 }), #digits["1"] + 1, -#digits["5"] - 1),
+		labels = {},
+	}
+end
+
+local function readLabels(cx: WindowCx)
+	for _, action in cx.actions:list() do
+		if LABELLED[action.id] then
+			words.labels[action.id] = action.label
+		end
+	end
 end
 
 -- Setting names are not part of the plugin API, so an unknown one reads as unset.
@@ -209,7 +253,7 @@ local function readLive(cx: WindowCx): any
 
 	return {
 		t = "live",
-		lang = lang(),
+		lang = i18n.locale(),
 		motion = lowerPref(cx, "reduce_motion") ~= "on",
 		confirmClose = lowerPref(cx, "confirm_close"),
 		focused = focused,
@@ -220,7 +264,7 @@ local function readLive(cx: WindowCx): any
 		tern = {
 			theme = pref(cx, if lowerPref(cx, "theme") == "light" then "theme_light" else "theme_dark"),
 			font = pref(cx, "ui_font") or "Geist",
-			size = pref(cx, "ui_font_size"),
+			size = pref(cx, "ui_font_size") or pref(cx, "font_size"),
 			width = pref(cx, "tabs_width"),
 			hides = pref(cx, "tabs_autohide"),
 		},
@@ -242,6 +286,14 @@ local function chordRank(chord: string): number
 		then string.find(chord, "^alt%+")
 		else string.find(chord, "^ctrl%+alt%+") and not string.find(chord, "shift", 1, true)
 	return if types then 1 else 0
+end
+
+local SQLITE = "sqlite.tools.recent_"
+
+-- The digit of Ctrl+1 to 9, which the user may also have spelled `ctrl+digit_1`.
+local function digitOf(chord: string): number?
+	local key = string.match(string.lower(chord), "^ctrl%+(.+)$")
+	return tonumber(key and (string.match(key, "^digit_([1-9])$") or string.match(key, "^[1-9]$")))
 end
 
 local function readKeys(cx: WindowCx)
@@ -270,7 +322,7 @@ local function readKeys(cx: WindowCx)
 end
 
 local function backHow(): string?
-	return keys.native and t("back_how", { keys = keys.native[1] })
+	return keys.native and say("back_how", { keys = keys.native[1] })
 end
 
 local function look(cx: WindowCx)
@@ -325,9 +377,10 @@ local function showNative(cx: WindowCx, level: ToastLevel, why: string)
 end
 
 local function nextModel(): any
-	local m = model or { rev = 0, status = "loading", lang = lang() }
+	local m = model or { rev = 0, status = "loading" }
 	m.cue = cue
 	m.keys = keys
+	m.words = words
 	return m
 end
 
@@ -342,7 +395,10 @@ end
 local function reread(cx: WindowCx?)
 	tern.timer(REREAD_MS, reread)
 	readKeys(cx :: WindowCx)
-	local line = tern.json.encode(keys)
+	if next(words.labels) == nil then
+		readLabels(cx :: WindowCx)
+	end
+	local line = tern.json.encode({ keys, words.labels })
 	if line ~= lastKeys then
 		lastKeys = line
 		push()
@@ -370,7 +426,7 @@ local function showChats()
 			tern.log.warn("sidebar closed:", reason)
 			tern.chrome.refresh()
 			if vertical then
-				cx:toast("warning", t("stopped"), backHow())
+				cx:toast("warning", say("stopped"), backHow())
 			end
 		end,
 	})
@@ -460,7 +516,8 @@ local function quote(word: string, shell: string): string
 	return "'" .. string.gsub(string.gsub(word, "'", "''"), "\226\128[\152-\155]", "%0%0") .. "'"
 end
 
-local function pickFolder(cx: WindowCx, id: number?, title: string, start: string?)
+local function pickFolder(cx: WindowCx, id: number?, start: string?)
+	local title = say("pick_folder")
 	cx:prompt({ value = start, placeholder = title, icon = "folder-open", action = title }):next(function(text, _, later)
 		if text == nil then
 			answer(id, true, tern.json.null)
@@ -473,28 +530,32 @@ local function pickFolder(cx: WindowCx, id: number?, title: string, start: strin
 			answer(id, true, path)
 		else
 			local now = later :: WindowCx
-			now:toast("warning", t("no_folder"), path)
-			pickFolder(now, id, title, text)
+			now:toast("warning", say("no_folder"), path)
+			pickFolder(now, id, text)
 		end
 	end)
 end
 
 local TOAST: { [string]: ToastLevel } = { info = "info", warn = "warning", error = "error" }
 
+-- What opens next starts on the shown session's machine; chats and omp live on this one.
+local function toThisMachine(cx)
+	if cx.hosts:current().kind ~= "local" then
+		cx.hosts:switch("local")
+	end
+end
+
 local ops: { [string]: (cx: WindowCx, d: any) -> any } = {
 	focusTab = function(cx, d)
 		focusTab(cx, d.tab, d.pane)
 	end,
 	open = function(cx, d)
-		-- A new tab starts on the shown session's machine; chats live on this one.
-		if cx.hosts:current().kind ~= "local" then
-			cx.hosts:switch("local")
-		end
+		toThisMachine(cx)
 		local shell, words = lowerPref(cx, "shell"), {}
 		for i, word in d.argv do
 			words[i] = quote(word, shell)
 		end
-		local name = if d.title ~= "" then d.title else nil
+		local name = d.title or i18n.t("ui." .. (d.label or "list.newChat"))
 		local tab, err = cx.layout:tab({ cwd = d.cwd, name = name, launch = { command = table.concat(words, " ") } })
 		if not tab then
 			error(err or "not started", 0)
@@ -506,7 +567,7 @@ local ops: { [string]: (cx: WindowCx, d: any) -> any } = {
 		local tab = findTab(cx, d.tab)
 		-- cx.layout:close ignores the lock.
 		if sessionOf(cx, tab).locked then
-			cx:toast("info", t("locked"), t("locked_how"))
+			cx:toast("info", say("locked"), say("locked_how"))
 			error("locked", 0)
 		end
 		local panes = {}
@@ -515,7 +576,7 @@ local ops: { [string]: (cx: WindowCx, d: any) -> any } = {
 				-- Closing drops unsaved edits without a question, and so does Tern's close_tab for a file.
 				if unsaved(cx, pane) then
 					focusTab(cx, tab.id, pane.pane)
-					cx:toast("warning", t("unsaved"), t("unsaved_how"))
+					cx:toast("warning", say("unsaved"), say("unsaved_how"))
 					error("unsaved", 0)
 				end
 				table.insert(panes, pane.pane)
@@ -572,20 +633,61 @@ local ops: { [string]: (cx: WindowCx, d: any) -> any } = {
 	autohide = function(cx, d)
 		cx.settings:set("tabs_autohide", d.on)
 	end,
+	-- Written to the user's own keys in Tern: a plugin's default may not share a chord with the SQLite view, whose
+	-- action stays first there. What the user has put on a chord stays.
+	digits = function(cx, d)
+		local taken = {}
+		for chord, actions in cx.settings:keybinds() do
+			local n = digitOf(chord)
+			if n then
+				taken[n] = true
+				local rest, ours = {}, false
+				for _, action in if type(actions) == "table" then actions else { actions } do
+					if action == ACTION .. "go" .. n then
+						ours = true
+					else
+						table.insert(rest, action)
+					end
+				end
+				if ours and not d.on then
+					if #rest == 0 or #rest == 1 and rest[1] == SQLITE .. n then
+						cx.settings:reset(chord)
+					else
+						cx.settings:bind(chord, rest)
+					end
+				end
+			end
+		end
+		for n = 1, 9 do
+			if d.on and not taken[n] then
+				cx.settings:bind("ctrl+" .. n, { SQLITE .. n, ACTION .. "go" .. n })
+			end
+		end
+		readKeys(cx)
+		push()
+	end,
 	copy = function(cx, d)
 		cx:copy(d.text)
 	end,
 	pickFolder = function(cx, d)
-		pickFolder(cx, d.id, d.title, d.start)
+		pickFolder(cx, d.id, d.start)
 		return LATER
 	end,
 	toast = function(cx, d)
-		cx:toast(TOAST[d.level] or "info", d.text, d.sub)
+		local args, sub = d.args or {}, nil
+		if args.pct then
+			args.p = percent(args.pct)
+		end
+		if args.reset then
+			sub = say("limit.resets", { time = span(args.reset) })
+		end
+		args.project = args.project or i18n.t("ui.list.noProject")
+		cx:toast(TOAST[d.level] or "info", say(d.key, args), sub)
 	end,
 	native = function(cx, d)
 		chosen = d.on == true
 		if chosen then
-			showNative(cx, "info", t("native"))
+			showNative(cx, "info", say("native"))
 		else
 			showChats()
 		end
@@ -634,7 +736,7 @@ local function onExit(cx: WindowCx)
 	failures = recent
 	-- Each retry's first model brings our list back, so every further end has to hide it again.
 	if #recent >= #RETRY_MS then
-		showNative(cx, "warning", t("stopped"))
+		showNative(cx, "warning", say("stopped"))
 	end
 	if RETRY_MS[#recent] then
 		retry = tern.timer(RETRY_MS[#recent], start)
@@ -666,7 +768,7 @@ function start()
 		return
 	end
 	child, fresh, lastLive = started, true, ""
-	send({ t = "hello", data = tern.plugin.data, lang = lang() })
+	send({ t = "hello", data = tern.plugin.data, lang = i18n.locale() })
 	if chosen ~= nil then
 		act("native", if chosen then "1" else "0")
 	end
@@ -677,7 +779,7 @@ end
 local function choose(cx: WindowCx, native: boolean)
 	chosen = native
 	if native then
-		showNative(cx, "info", t("native"))
+		showNative(cx, "info", say("native"))
 	else
 		showChats()
 	end
@@ -696,7 +798,7 @@ end
 local function toPanel(name: string): (cx: WindowCx) -> ()
 	return function(cx)
 		if lowerPref(cx, "tabs") ~= "vertical" then
-			cx:toast("info", t("side_only"))
+			cx:toast("info", say("side_only"))
 			return
 		end
 		if not mounted then
@@ -716,7 +818,7 @@ local function toCore(action: string, ...: string): (cx: WindowCx) -> ()
 	local args = { ... }
 	return function(cx)
 		if not act(action, table.unpack(args)) then
-			cx:toast("warning", t("core_down"), if mounted then nil else backHow())
+			cx:toast("warning", say("core_down"), if mounted then nil else backHow())
 		end
 	end
 end
@@ -741,10 +843,21 @@ local function register()
 	for _, command in COMMANDS do
 		tern.command({
 			id = command.id,
-			title = t("cmd." .. command.id),
+			title = i18n.t("win.cmd." .. command.id),
 			icon = command.icon,
 			keys = command.keys,
 			run = command.run,
+		})
+	end
+	for n = 1, 9 do
+		tern.command({
+			id = "go" .. n,
+			title = i18n.t("win.cmd.go", { n = i18n.number(n) }),
+			icon = "message",
+			available = function()
+				return false
+			end,
+			run = toCore("go", tostring(n)),
 		})
 	end
 end
@@ -754,7 +867,7 @@ tern.chrome.status(function()
 	if mounted or not vertical then
 		return nil
 	end
-	return { { text = t("back"), icon = "message", tone = "accent", command = ACTION .. "native" } }
+	return { { text = say("back"), icon = "message", tone = "accent", command = ACTION .. "native" } }
 end)
 
 for _, name in
@@ -776,8 +889,11 @@ tern.on("agent_finished", function(ev, cx)
 	local agent = agentAt[ev.pane] or was or {}
 	send({ t = "finished", tab = agent.tab, file = agent.file, result = ev.result })
 end)
-tern.on("locale", function()
+tern.on("locale", function(_, cx)
 	register()
+	readWords()
+	readLabels(cx :: WindowCx)
+	push()
 	tern.chrome.refresh()
 	schedule(SOON_MS)
 end)
@@ -789,6 +905,7 @@ tern.on("unload", function()
 end)
 
 register()
+readWords()
 showChats()
 start()
 tern.timer(SOON_MS, reread)

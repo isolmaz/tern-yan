@@ -2,37 +2,6 @@ local art = require("art")
 
 local fx = {}
 
-fx.text = {
-	en = {
-		["fx.percent"] = "{n}%",
-		["fx.used.5h"] = "This chat used {n}% of the 5-hour limit",
-		["fx.used.week"] = "This chat used {n}% of the weekly limit",
-		["fx.used.month"] = "This chat used {n}% of the monthly limit",
-		["fx.pace.5h"] = "At its speed of the last 30 minutes, this chat uses {n}% of the 5-hour limit in 5 hours",
-		["fx.pace.week"] = "At its speed of the last 30 minutes, this chat uses {n}% of the weekly limit in 5 hours",
-		["fx.pace.month"] = "At its speed of the last 30 minutes, this chat uses {n}% of the monthly limit in 5 hours",
-		["fx.running"] = "{n} running",
-		["fx.share"] = "{n}% of everything spent in this window",
-		["fx.sub"] = "1 subagent running",
-		["fx.subs"] = "{n} subagents running",
-		["fx.cut"] = "The reply was cut off",
-	},
-	tr = {
-		["fx.percent"] = "%{n}",
-		["fx.used.5h"] = "Bu sohbet 5 saatlik limitin %{n} kadarını yedi",
-		["fx.used.week"] = "Bu sohbet haftalık limitin %{n} kadarını yedi",
-		["fx.used.month"] = "Bu sohbet aylık limitin %{n} kadarını yedi",
-		["fx.pace.5h"] = "Son 30 dakikanın hızıyla bu sohbet 5 saatte 5 saatlik limitin %{n} kadarını yer",
-		["fx.pace.week"] = "Son 30 dakikanın hızıyla bu sohbet 5 saatte haftalık limitin %{n} kadarını yer",
-		["fx.pace.month"] = "Son 30 dakikanın hızıyla bu sohbet 5 saatte aylık limitin %{n} kadarını yer",
-		["fx.running"] = "{n} çalışıyor",
-		["fx.share"] = "Bu dönemde harcananın %{n} kadarı bu projede",
-		["fx.sub"] = "1 alt ajan çalışıyor",
-		["fx.subs"] = "{n} alt ajan çalışıyor",
-		["fx.cut"] = "Yanıt yarım kaldı",
-	},
-}
-
 -- How long a transition's class and nodes stay; its keyframes in fx.css end before that.
 local MS = table.freeze({
 	work = 1100,
@@ -236,6 +205,8 @@ local function draw(c, parent, key: string, class: string, level: number, parts:
 	end
 end
 
+fx.parts = draw
+
 -- Changes whenever something `fx.row`, `fx.glyph` or `fx.chip` draws starts or stops playing.
 function fx.rowClass(c, chat): string
 	local m, s, id = c.m, c.s.fx, chat.id
@@ -366,20 +337,31 @@ function fx.glyph(c, parent, key, chat)
 	end
 end
 
+function fx.said(c, line): string?
+	return if line.k == "plan" and line.s then c.t("fx.plan", { title = line.s }) else line.s
+end
+
 function fx.line(c, parent, key, chat)
 	local k, opts, subs = c.k, c.m.opts, chat.subs
-	local node = k.el(parent, key, "span", { class = "oc-says" })
+	local time = if chat.st == "work" and chat.resumeIn then c.span(chat.resumeIn) else nil
+	local node = k.el(parent, key, "span", {
+		class = "oc-says",
+		title = if time then c.t("list.resumes", { time = time }) else nil,
+	})
 	local text
-	if chat.st == "work" then
+	if time then
+		c.icon(node, "wait", "hourglass", "oc-hg")
+		text = c.t("list.in", { time = time })
+	elseif chat.st == "work" then
 		if shows(opts) then
 			local dots = k.el(node, "dots", "span", { class = "oc-ags", ["aria-hidden"] = "true" })
 			for i = 1, math.min(subs, MAX_DOTS) do
 				k.el(dots, i, "i", { ["--oc-i"] = i - 1 })
 			end
 		end
-		text = if subs == 1 then c.t("fx.sub") else c.t("fx.subs", { n = subs })
+		text = c.t("fx.subs", { n = subs })
 	else
-		text = if chat.line then chat.line.s else c.t("fx.cut")
+		text = if chat.line then fx.said(c, chat.line) else c.t("list.err")
 	end
 	k.el(node, "text", "span", { text = text })
 end
@@ -395,10 +377,10 @@ function fx.chip(c, parent, key, chat)
 		end
 		local node = k.el(parent, key, "span", {
 			class = "oc-hc",
-			title = c.t((if c.m.opts.fireBy == "pace" then "fx.pace." else "fx.used.") .. kind, { n = chat.use }),
+			title = c.t((if c.m.opts.fireBy == "pace" then "fx.pace." else "fx.used.") .. kind, { p = c.pct(chat.use) }),
 		})
 		k.el(node, "flame", "span", FLAME)
-		k.el(node, "n", "span", { text = c.t("fx.percent", { n = chat.use }) })
+		k.el(node, "n", "span", { text = c.pct(chat.use) })
 	elseif chat.cold then
 		local node = k.el(parent, key, "span", { class = "oc-cc" })
 		k.el(node, "flake", "span", FLAKE)
@@ -443,11 +425,11 @@ function fx.groupChip(c, parent, key, project)
 		return
 	end
 	local k = c.k
-	local text = c.t("fx.percent", { n = project.share })
+	local text = c.pct(project.share)
 	if project.running > 0 then
-		text = c.t("fx.running", { n = project.running }) .. " · " .. text
+		text = c.t("fx.running", { n = c.num(project.running) }) .. " · " .. text
 	end
-	local node = k.el(parent, key, "span", { class = "oc-bc", title = c.t("fx.share", { n = project.share }) })
+	local node = k.el(parent, key, "span", { class = "oc-bc", title = c.t("fx.share", { p = c.pct(project.share) }) })
 	k.el(node, "flame", "span", FLAME)
 	k.el(node, "n", "span", { text = text })
 end

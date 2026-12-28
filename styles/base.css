@@ -79,7 +79,7 @@ input {
 }
 
 button {
-	text-align: left;
+	text-align: start;
 	cursor: pointer;
 }
 
@@ -177,4 +177,22 @@ input {
 .oc-still *::after {
 	animation: none !important;
 	transition: none !important;
+}
+
+.oc-rtl {
+	direction: rtl;
+}
+
+.oc-rtl .oc-chev {
+	transform: rotate(180deg);
+}
+
+.oc-rtl .oc-chev.oc-open {
+	transform: rotate(90deg);
+}
+
+/* Tern's own buttons share this row and keep their places. */
+.oc-rtl .oc-me,
+.oc-rtl .oc-who {
+	direction: ltr;
 }

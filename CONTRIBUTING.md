@@ -15,7 +15,13 @@ project names and keys as well.
 
 1. Set up a linked copy as described under [Develop](README.md#develop).
 2. Keep a pull request to one change. For a bug, add a test that fails without the fix.
-3. Run the tests: `node --test core/test/*.test.mjs omp/test/*.test.mjs`.
+3. Run the tests: `node --test core/test/*.test.mjs omp/test/*.test.mjs tests/*.test.mjs`.
 4. For a change you can see, add a screenshot in a dark and a light theme.
+
+## Fixing a translation
+
+The texts are in `locales`, one file per language; most were translated by machine, so corrections from people who speak
+the language are welcome. Change only the text: keep the keys, the `{…}` parts and the plural forms. The tests tell when
+one is missing.
 
 By contributing you agree that your work is under the [MIT license](LICENSE).

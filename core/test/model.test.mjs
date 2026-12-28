@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { buildModel, currentAccounts, survey } from "../model.mjs";
+import { buildModel, currentAccounts, prose, survey } from "../model.mjs";
 import { freshState } from "../store.mjs";
 
 const NOW = Date.UTC(2026, 0, 10, 12);
@@ -89,7 +89,7 @@ test("the status line is one plain line of at most 160 characters", () => {
   assert.deepEqual(line({ live: { done: "- Fixed #12, 2 * 3 > 5" } }, done), { k: "done", s: "Fixed #12, 2 * 3 > 5" });
   assert.equal(line({}, done), undefined);
   assert.deepEqual(line({ live: { err: "Overloaded" } }, failed), { k: "err", s: "Overloaded" });
-  assert.deepEqual(line({}, { ...failed, lang: "tr" }), { k: "err", s: "Yanıt yarım kaldı" });
+  assert.equal(line({}, failed), undefined);
   assert.deepEqual(line({ live: { bg: [{ id: "1", label: "pnpm test" }, { id: "2", label: "vite" }] } }), { k: "bg", s: "pnpm test, vite" });
   assert.equal(line({ live: { ask: "x".repeat(160) } }).s, "x".repeat(160));
   assert.equal(line({ live: { ask: "x".repeat(161) } }).s, `${"x".repeat(159)}…`);
@@ -152,8 +152,11 @@ test("chats sort by recent, title or hand", () => {
   const terms = [{ id: 9, title: "pnpm dev", cwd: ORBIT }];
   assert.deepEqual(project(model({ chats: mixed, terms })).ids, ["wait", "openNew", "openOld", "tab:9", "closed"]);
   const names = ["Zebra", "ışık", "İnci", "çam", "cam", "Ilgaz"].map((title, i) => ({ id: `${i}`, title }));
-  const az = model({ chats: names, opts: { chatSort: "az", limit: -1 } });
+  const az = model({ chats: names, opts: { chatSort: "az", limit: -1 }, lang: "tr" });
   assert.deepEqual(project(az).ids.map((id) => az.chats[id].title), ["cam", "çam", "Ilgaz", "ışık", "İnci", "Zebra"]);
+  const words = ["Zebra", "Öl", "Apfel"].map((title, i) => ({ id: `${i}`, title }));
+  const sorted = (lang) => project(model({ chats: words, opts: { chatSort: "az", limit: -1 }, lang })).ids.map((id) => words[id].title);
+  assert.deepEqual([sorted("de"), sorted("sv")], [["Apfel", "Öl", "Zebra"], ["Apfel", "Zebra", "Öl"]]);
   const hand = { chats: range(3, (i) => ({ id: `c${i}`, ago: i })), opts: { chatSort: "manual" }, state: { chats: { [PID]: ["c3", "c1"] } } };
   assert.deepEqual(project(model(hand)).ids, ["c2", "c3", "c1"]);
 });
@@ -359,7 +362,7 @@ test("a chat omp has not written yet already has its row", () => {
   const file = `C:\\omp\\profiles\\team\\agent\\sessions\\x\\2026-01-10T12-00-00-000Z_${id}.jsonl`;
   input.win.tabs.push({ id: 4, pos: 1, title: "omp", cwd: ORBIT });
   input.win.agents.push({ pane: 1, tab: 4, state: "idle", file, cwd: ORBIT });
-  assert.deepEqual(buildModel(input).chats[id], { id, title: "New chat", st: "idle", prof: "team", p: PID, pname: "orbit", age: 0, tab: 4 });
+  assert.deepEqual(buildModel(input).chats[id], { id, st: "idle", prof: "team", p: PID, pname: "orbit", age: 0, tab: 4 });
 });
 
 test("the default profile is the chosen one, else omp's own", () => {
@@ -417,13 +420,13 @@ test("the model has the contract's fields and no others", () => {
     state: { pins: ["c"], snooze: { nap: { until: "reply" } }, heights: { pin: 120 }, shut: { loose: true }, view: { q: "a" } },
     focused: 2,
   });
-  const account = { id: CLAUDE, name: "Claude", kind: "5h", pct: 62, reset: 130, week: 31, eta: 40, seen: 1, level: 0, profiles: ["work"] };
+  const account = { id: CLAUDE, name: "Claude", kind: "5h", pct: 62, reset: 130, week: 31, unused: 40, seen: 1, level: 0, profiles: ["work"] };
   input.limits.accounts = [{ ...account, stale: undefined, windowStart: NOW }];
   input.limits.uses = new Map([["work", CLAUDE]]);
   const m = buildModel(input);
   assert.deepEqual(JSON.parse(JSON.stringify(m)), m, "no undefined members");
   assert.deepEqual(Object.keys(m).sort(), [
-    "accounts", "acct", "attention", "chats", "frozen", "hidden", "lang", "loose", "missing", "motion", "need", "opts", "pins", "profile", "profiles",
+    "accounts", "acct", "attention", "chats", "frozen", "hidden", "loose", "missing", "motion", "need", "opts", "pins", "profile", "profiles",
     "projects", "rev", "search", "sections", "sel", "snoozed", "status", "tern",
   ]);
   assert.deepEqual(m.chats.a, {
@@ -438,4 +441,92 @@ test("the model has the contract's fields and no others", () => {
   assert.deepEqual(m.sections, { pin: { shut: false, h: 120 }, proj: { shut: false }, loose: { shut: true } });
   const listed = [m.pins, m.projects[0].ids, m.loose.ids, m.missing.ids, m.snoozed.ids, m.search.ids, m.attention.groups.flatMap((g) => g.ids), [m.sel, m.need]].flat();
   assert.deepEqual([...new Set(listed)].sort(), Object.keys(m.chats).sort());
+});
+
+test("the hover card tells what fits the chat's state", () => {
+  const seen = { says: "All 12 checks pass.", turnAt: NOW - 12.5 * MINUTE, used: 90_000, model: "claude-opus-5-6", effort: "high", tasks: { done: 2, total: 5, now: "Write tests" } };
+  const peek = (chat, spec = {}) => model({ chats: [{ id: "a", tab: 1, ago: 3, ...chat }], peek: { id: "a", seen }, ...spec }).peek;
+  const failed = { state: { finish: { a: { r: "failed", at: NOW } } } };
+
+  const mem = { used: 82_000, max: 200_000 };
+  const work = peek({ agent: "working", live: { turn: "working", subs: 2, who: ["Tester", "Writer"], mem } });
+  assert.deepEqual(work, {
+    id: "a", min: 12, says: { k: "said", s: "All 12 checks pass." }, ...mem,
+    model: "claude-opus-5-6", effort: "high", tasks: seen.tasks, who: ["Tester", "Writer"],
+  });
+
+  assert.deepEqual(peek({ live: { ask: "Which one?" } }).says, { k: "ask", s: "Which one?" });
+  assert.deepEqual(peek({ live: { ask: "Which one?" } }, { state: { opts: { ask: false } } }).says, { k: "ask", s: "Which one?" });
+  assert.deepEqual(peek({ live: { err: "429 limit reached" } }, failed).says, { k: "err", s: "429 limit reached" });
+  assert.deepEqual(peek({}, failed).says, { k: "err", s: undefined });
+  assert.deepEqual(peek({ live: { err: "" } }, failed).says, { k: "err", s: undefined });
+  assert.deepEqual(peek({ live: { ask: "Move saves", plan: true } }).says, { k: "plan", s: "Move saves" });
+  assert.deepEqual(peek({ live: { mem: { ...mem, says: 5 } } }).says, { k: "said", s: "All 12 checks pass." });
+
+  // Nothing runs in a closed chat, so its size comes from omp's catalog, when the model is there.
+  const closed = peek({ tab: undefined });
+  assert.deepEqual([closed.min, closed.used, closed.max, closed.who], [3, 90_000, undefined, undefined]);
+  const listed = peek({ tab: undefined }, { peek: { id: "a", seen: { ...seen, max: 1_000_000 } } });
+  assert.deepEqual([listed.used, listed.max], [90_000, 1_000_000]);
+});
+
+test("a chat without a file yet is placed by the folder omp runs in, not by the one Tern knows", () => {
+  const place = (live) => {
+    const input = world({ kinds: { [HOME]: "loose" } });
+    const file = "C:\\omp\\work\\2026-12-20_01a2b9db-76ca-779b-b0cf-0ac1cbe7bef1.jsonl", id = "01a2b9db-76ca-779b-b0cf-0ac1cbe7bef1";
+    input.win.tabs = [{ id: 1, pos: 1, title: "omp", cwd: HOME }];
+    input.win.agents = [{ pane: 1, tab: 1, state: "idle", file, cwd: HOME }];
+    if (live) input.lives.set(id, { v: 1, id, file, pid: 1, at: NOW, turn: "idle", subs: 0, bg: [], ...live });
+    const m = buildModel(input);
+    return [m.chats[id].pname, m.loose.ids.length];
+  };
+  assert.deepEqual(place({ cwd: ORBIT }), ["orbit", 0]);
+  assert.deepEqual(place({}), [undefined, 1]);
+  assert.deepEqual(place(undefined), [undefined, 1]);
+});
+
+test("a plan review is told apart from a question", () => {
+  const m = model({ chats: [{ id: "a", tab: 1, live: { ask: "Move saves", plan: true } }, { id: "b", tab: 2, live: { ask: "Which one?" } }] });
+  assert.deepEqual([m.chats.a.line, m.chats.b.line], [{ k: "plan", s: "Move saves" }, { k: "ask", s: "Which one?" }]);
+});
+
+test("a long answer full of asterisks is read at once", () => {
+  const start = performance.now();
+  prose("*a ".repeat(70_000));
+  assert.ok(performance.now() - start < 1000);
+  assert.equal(prose("The *second* and *third one* of 2 * 3 * 4"), "The second and third one of 2 * 3 * 4");
+});
+
+test("the last answer stays out of the hover card when it is turned off, a question does not", () => {
+  const spec = (live) => ({ chats: [{ id: "a", tab: 1, live }], opts: { peekSays: false }, peek: { id: "a", seen: { says: "Private text" } } });
+  assert.equal(JSON.stringify(model(spec())).includes("Private text"), false);
+  assert.deepEqual(model(spec({ ask: "Which one?" })).peek.says, { k: "ask", s: "Which one?" });
+});
+
+test("the hover card tells what a chat cost, and comes for listed and unlisted chats alike", () => {
+  const input = world({ chats: range(9, (i) => ({ id: `c${i}`, ago: i })), peek: { id: "c9", seen: {} } });
+  input.sessions.get("c9").cost = 1.604;
+  const m = buildModel(input);
+  assert.equal(project(m).ids.includes("c9"), false);
+  assert.deepEqual([m.peek.cost, m.chats.c9.title], [1.6, "c9"]);
+  assert.equal(buildModel({ ...input, peek: { id: "gone", seen: {} } }).peek, undefined);
+});
+
+test("prose keeps the sentences of an answer", () => {
+  const text = "## Done\n\n- **All** `12` checks pass\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n---\n```sh\npnpm test\n```\n> Next: *ship* it";
+  assert.equal(prose(text), "Done All 12 checks pass pnpm test Next: ship it");
+});
+
+test("a chat that waits for its limit tells when it goes on, and what it and its project chose", () => {
+  const until = NOW + 130 * MINUTE;
+  const m = model({
+    chats: [
+      { id: "a", tab: 1, agent: "working", live: { turn: "working", until } },
+      { id: "b", tab: 2, agent: "working", live: { turn: "working", until: NOW - MINUTE } },
+      { id: "c", tab: 3, live: { until } },
+    ],
+    state: { resumes: { a: false, [PID]: true } },
+  });
+  assert.deepEqual([m.chats.a.resumeIn, m.chats.b.resumeIn, m.chats.c.resumeIn], [130, undefined, undefined]);
+  assert.deepEqual([m.chats.a.resume, m.chats.b.resume, project(m).resume], [false, undefined, true]);
 });

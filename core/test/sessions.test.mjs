@@ -16,7 +16,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { currentAccounts } from "../model.mjs";
-import { folderKind, profileRoots, projectId, SessionIndex } from "../sessions.mjs";
+import { folderKind, profileRoots, projectId, readPeek, SessionIndex } from "../sessions.mjs";
 
 const MINUTE = 60_000;
 const DAY = 1440 * MINUTE;
@@ -100,6 +100,7 @@ test("lists the chats of every profile that has an agent folder", async (t) => {
 		title: "First",
 		lastAt: NOW - 8 * MINUTE,
 		spend: [{ at: NOW - 8 * MINUTE, provider: "anthropic", cost: 1 }],
+		cost: 1,
 	});
 	const untitled = index.sessions.get("b");
 	assert.equal(untitled.prof, "team");
@@ -259,7 +260,9 @@ test("an old chat gives its last message time, and later only its new spending",
 	const file = chatFile("a");
 	const filler = line({ type: "custom", data: "x".repeat(200_000) });
 	put(file, slot("A") + header("a") + answer(NOW - 40 * DAY, 9) + filler, NOW - 39 * DAY);
+	put(join(file.slice(0, -".jsonl".length), "One.jsonl"), slot("") + header("s1") + answer(NOW - 40 * DAY, 5), NOW - 39 * DAY);
 	await index.refresh(NOW);
+	assert.equal(index.sessions.get("a").cost, undefined);
 	assert.equal(index.sessions.get("a").lastAt, NOW - 40 * DAY);
 	assert.deepEqual(index.sessions.get("a").spend, []);
 
@@ -267,6 +270,7 @@ test("an old chat gives its last message time, and later only its new spending",
 	await index.refresh(NOW);
 	assert.equal(index.sessions.get("a").lastAt, NOW);
 	assert.deepEqual(costs(index.sessions.get("a")), [2]);
+	assert.equal(index.sessions.get("a").cost, 16);
 });
 
 test("starts a file over when it shrank or was replaced", async (t) => {
@@ -382,6 +386,11 @@ test("keeps the spending of a whole month, the longest limit window", async (t) 
 	put(chatFile("a"), slot("A") + header("a") + answer(NOW - 40 * DAY, 9) + answer(NOW - 30 * DAY, 4) + answer(NOW, 1), NOW);
 	await index.refresh(NOW);
 	assert.deepEqual(costs(index.sessions.get("a")), [4, 1]);
+	assert.equal(index.sessions.get("a").cost, 14);
+
+	add(chatFile("a"), answer(NOW, 2), NOW);
+	await index.refresh(NOW);
+	assert.equal(index.sessions.get("a").cost, 16);
 });
 
 test("a title that is not text is passed over", async (t) => {
@@ -411,4 +420,94 @@ test("a foreign .jsonl in a chat's folder does not stop the list", async (t) => 
 	await index.refresh(NOW);
 	assert.deepEqual([...index.sessions.keys()].sort(), ["a", "b"]);
 	assert.deepEqual(costs(index.sessions.get("a")), [1]);
+});
+
+const reply = (at, text, { used, effort, ...message } = {}) =>
+	line({
+		type: "message",
+		timestamp: stamp(at),
+		message: {
+			role: "assistant",
+			content: [{ type: "thinking", thinking: "hidden" }, ...(text ? [{ type: "text", text }] : [{ type: "toolCall", name: "read" }])],
+			provider: "anthropic",
+			model: "claude-opus-5-6",
+			requestControls: effort && { messageIndex: 0, effort: { topLevel: effort, tail: effort } },
+			usage: { totalTokens: used, cost: { total: 0 } },
+			...message,
+		},
+	});
+
+const plan = (at, ...tasks) =>
+	line({
+		type: "message",
+		timestamp: stamp(at),
+		message: {
+			role: "toolResult",
+			toolCallId: "toolu_0123456789abcdefghijkl",
+			toolName: "todo",
+			content: [],
+			details: { op: "done", phases: [{ name: "All", tasks: tasks.map(([content, status]) => ({ content, status })) }] },
+		},
+	});
+
+test("the hover card reads the last answer, its model and tokens, the turn's start and the plan", async (t) => {
+	const { chatFile } = setup(t);
+	const file = chatFile("a");
+	const steer = line({ type: "message", timestamp: stamp(NOW - 3 * MINUTE), message: { role: "user", content: "also this", steering: true } });
+	put(
+		file,
+		header("a") +
+			ask(NOW - 50 * MINUTE) +
+			reply(NOW - 45 * MINUTE, "Old answer", { used: 10_000, effort: "low", model: "claude-sonnet-5-6" }) +
+			ask(NOW - 12 * MINUTE) +
+			plan(NOW - 11 * MINUTE, ["One", "in_progress"], ["Two", "pending"]) +
+			reply(NOW - 10 * MINUTE, "New answer", { used: 80_000, effort: "high" }) +
+			plan(NOW - 9 * MINUTE, ["One", "completed"], ["Two", "in_progress"], ["Three", "pending"], ["Four", "abandoned"]) +
+			steer +
+			reply(NOW - 2 * MINUTE, "", { used: 90_000, effort: "high" }),
+		NOW,
+	);
+	assert.deepEqual(await readPeek(file), {
+		turnAt: NOW - 12 * MINUTE,
+		says: "New answer",
+		provider: "anthropic",
+		model: "claude-opus-5-6",
+		effort: "high",
+		used: 90_000,
+		tasks: { done: 1, total: 3, now: "Two" },
+	});
+
+	// A compaction frees memory before the next answer says so.
+	add(file, line({ type: "compaction", timestamp: stamp(NOW), tokensBefore: 90_000, tokensAfter: 21_000 }), NOW);
+	assert.equal((await readPeek(file)).used, 21_000);
+});
+
+test("the hover card passes over odd values and drops an emptied plan", async (t) => {
+	const { chatFile } = setup(t);
+	const file = chatFile("a");
+	const usual = header("a") + ask(NOW - 2 * MINUTE) + plan(NOW - MINUTE, ["One", "in_progress"]) + reply(NOW, "Fine", { used: 900 });
+	put(file, usual + line({ type: "compaction", timestamp: stamp(NOW), tokensAfter: "x" }) + reply(NOW, "Still fine", { used: "950" }), NOW);
+	const { says, used, tasks } = await readPeek(file);
+	assert.deepEqual([says, used, tasks], ["Still fine", 900, { done: 0, total: 1, now: "One" }]);
+
+	const todo = (phases) => line({ type: "message", timestamp: stamp(NOW), message: { role: "toolResult", toolCallId: "c", toolName: "todo", details: { phases } } });
+	put(file, usual + todo([{ tasks: [null, { content: "Two", status: "completed" }] }]), NOW);
+	assert.deepEqual((await readPeek(file)).tasks, { done: 1, total: 1, now: undefined });
+	put(file, usual + todo(undefined), NOW);
+	assert.equal((await readPeek(file)).tasks.now, "One");
+	put(file, usual + todo([]), NOW);
+	assert.equal((await readPeek(file)).tasks, undefined);
+});
+
+test("the hover card finds an answer behind megabytes of tool output", async (t) => {
+	const { chatFile } = setup(t);
+	const file = chatFile("a");
+	const output = line({
+		type: "message",
+		timestamp: stamp(NOW),
+		message: { role: "toolResult", toolCallId: "c1", toolName: "read", content: [{ type: "text", text: "x".repeat(700_000) }] },
+	});
+	put(file, header("a") + ask(NOW - MINUTE) + reply(NOW, "Far back", { used: 5 }) + output.repeat(3), NOW);
+	const { says, turnAt } = await readPeek(file);
+	assert.deepEqual([says, turnAt], ["Far back", NOW - MINUTE]);
 });

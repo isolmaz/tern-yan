@@ -1,7 +1,7 @@
 local kit = tern.kit
 
 -- Tern stops a call that takes 50 ms, compiling included, so the modules load one timer step at a time.
-local STEPS = { { "icons", "art" }, { "fx" }, { "text_shell", "text_list", "foot", "card" }, { "list" } }
+local STEPS = { { "icons", "art" }, { "fx", "peek" }, { "foot", "card" }, { "list" } }
 local UNITS = { "list", "card", "foot" }
 
 -- Loaded when first opened.
@@ -13,7 +13,6 @@ local LATER = {
 
 -- A model with status "loading" carries no lists; the units draw it like an empty one.
 local EMPTY = {
-	lang = "en",
 	motion = true,
 	profile = "default",
 	tern = {},
@@ -43,6 +42,12 @@ local EMPTY = {
 		ice = true,
 		iceAt = "normal",
 		warn = true,
+		resume = false,
+		peek = true,
+		peekMore = false,
+		peekSays = true,
+		peekFx = "full",
+		peekAt = "normal",
 	},
 	profiles = {},
 	accounts = {},
@@ -58,25 +63,11 @@ local EMPTY = {
 	hidden = { chats = 0, projects = 0 },
 }
 
-local texts = { en = {}, tr = {} }
-local function learn(unit)
-	for lang, lines in unit do
-		for key, line in lines do
-			texts[lang][key] = line
-		end
-	end
-end
-
 local loaded: { [string]: any } = {}
 local step = 0
 
 local function load(name: string)
 	loaded[name] = require(name)
-	if string.sub(name, 1, 5) == "text_" then
-		learn(loaded[name])
-	elseif name == "fx" then
-		learn(loaded.fx.text)
-	end
 end
 
 local NIL = table.freeze({})
@@ -94,21 +85,41 @@ local c: any = {
 }
 
 function c.t(key: string, args: { [string]: any }?): string
-	local line = (texts[c.m.lang] or texts.en)[key] or texts.en[key] or key
-	return if args then (string.gsub(line, "{(%w+)}", args)) else line
+	return tern.i18n.t("ui." .. key, args)
+end
+
+-- The window has Tern write the spans, digits and command names in its language; `words` holds them.
+local function spell(minutes: number): (string, number)
+	local words = c.m.words
+	local i = #words.at
+	while i > 1 and words.at[i] > minutes do
+		i -= 1
+	end
+	return words.spans[i], minutes - words.at[i]
 end
 
 function c.time(minutes: number): string
-	if minutes < 1 then
-		return c.t("shell.now")
-	elseif minutes < 60 then
-		return c.t("shell.minutes", { n = minutes // 1 })
-	elseif minutes < 1440 then
-		return c.t("shell.hours", { n = minutes // 60 })
-	elseif minutes < 10080 then
-		return c.t("shell.days", { n = minutes // 1440 })
-	end
-	return c.t("shell.weeks", { n = minutes // 10080 })
+	return (spell(minutes))
+end
+
+function c.num(n: number): string
+	return (string.gsub(tostring(n), "%d", c.m.words.digits))
+end
+
+function c.pct(n: number): string
+	local words = c.m.words
+	return words.percent[1] .. c.num(n) .. words.percent[2]
+end
+
+function c.decimal(n: number, places: number): string
+	local whole, part = string.match(string.format("%." .. places .. "f", n), "(%d+)%.(%d+)")
+	return c.num(whole) .. c.m.words.point .. c.num(part)
+end
+
+-- With the smaller unit after the larger one.
+function c.span(minutes: number): string
+	local text, rest = spell(math.max(minutes, 1))
+	return if rest >= 1 then text .. " " .. c.time(rest) else text
 end
 
 function c.icon(parent, key, name: string, class: string?)
@@ -162,6 +173,9 @@ local function draw(root)
 	if not (m.opts.fxAll and m.opts.fxState) then
 		class ..= " oc-plain"
 	end
+	if m.words.rtl then
+		class ..= " oc-rtl"
+	end
 	local shell = kit.el(root, "oc", "div", {
 		class = class,
 		role = "navigation",
@@ -179,9 +193,6 @@ local function draw(root)
 	for _, unit in LATER do
 		if s[unit.state] then
 			if not loaded[unit.name] then
-				if not loaded.text_menu then
-					load("text_menu")
-				end
 				load(unit.name)
 			end
 			loaded[unit.name].render(c, shell)

@@ -1,0 +1,692 @@
+/*
+ * The card beside the chat under the pointer. An effect keeps to its edge, its arrow and the strip under the text, and
+ * never gets behind the words.
+ */
+.oc-pk-at {
+	pointer-events: none;
+}
+
+.oc-pk-line {
+	position: relative;
+	width: 292px;
+	height: 0;
+}
+
+.oc-pk {
+	--oc-tone: var(--oc-4);
+	--oc-glow: 0%;
+	--oc-strip: 0px;
+	position: absolute;
+	left: 0;
+	top: var(--oc-half);
+	display: block;
+	font-size: 13px;
+	line-height: 1.4;
+	color: var(--oc-1);
+	/* Centered on the row, then moved as far as it takes to stay inside the window. */
+	transform: translateY(
+		min(max(-50%, calc(12px - var(--oc-mid))), calc(100vh - 20px - var(--oc-mid) - 100%))
+	);
+	pointer-events: none;
+}
+
+.oc-pk.oc-pk-points {
+	left: -12px;
+	transform: translateY(-50%);
+}
+
+.oc-pk-work {
+	--oc-tone: var(--oc-work);
+	--oc-glow: 16%;
+}
+
+.oc-pk-done {
+	--oc-tone: var(--oc-done);
+	--oc-glow: 16%;
+}
+
+.oc-pk-wait {
+	--oc-tone: var(--oc-ask);
+	--oc-glow: 26%;
+}
+
+.oc-pk-err {
+	--oc-tone: var(--oc-err);
+	--oc-glow: 26%;
+	--oc-strip: 18px;
+}
+
+.oc-pk-fire {
+	--oc-tone: var(--oc-fh);
+	--oc-glow: 26%;
+	--oc-strip: 20px;
+}
+
+.oc-pk-fire.oc-pk2 {
+	--oc-glow: 36%;
+	--oc-strip: 30px;
+}
+
+.oc-pk-ice {
+	--oc-tone: var(--oc-ice2);
+	--oc-glow: 14%;
+	--oc-strip: 20px;
+}
+
+/* Full fire and thick ice bring their own dark ground and light text, as they do in the list. */
+.oc-pk-fire.oc-pk3 {
+	--oc-fh: #ffc24a;
+	--oc-fc: #fff3cf;
+	--oc-glow: 48%;
+	--oc-strip: 40px;
+	--oc-1: #fff6e6;
+	--oc-3: #e3bd9c;
+	--oc-soft: rgb(255 214 170 / 9%);
+	--oc-track: rgb(255 214 170 / 18%);
+	--oc-ground: linear-gradient(
+		0deg,
+		color-mix(in srgb, var(--oc-fl) 46%, #2a0d06),
+		color-mix(in srgb, var(--oc-fl) 15%, #1d0b07) 46%,
+		#1d0b07
+	);
+}
+
+.oc-pk-ice.oc-pk3 {
+	--oc-ice: #cdefff;
+	--oc-ice2: #62c3f7;
+	--oc-glow: 26%;
+	--oc-strip: 34px;
+	--oc-1: #f2fbff;
+	--oc-3: #cfe6f3;
+	--oc-soft: rgb(205 239 255 / 6%);
+	--oc-track: rgb(205 239 255 / 18%);
+	--oc-ground: linear-gradient(
+		180deg,
+		color-mix(in srgb, var(--oc-ice2) 24%, #0b2233),
+		color-mix(in srgb, var(--oc-ice2) 15%, #0b2233)
+	);
+}
+
+.oc-pk-calm {
+	--oc-strip: 0px !important;
+}
+
+.oc-pk-card {
+	position: relative;
+	display: block;
+	width: 292px;
+	max-width: calc(100vw - 40px);
+	padding: 13px 14px calc(12px + var(--oc-strip));
+	border-radius: 12px;
+	background: var(--oc-pop);
+	box-shadow:
+		0 0 0 1px var(--l3),
+		0 12px 34px rgb(0 0 0 / 34%),
+		0 0 24px color-mix(in srgb, var(--oc-tone) var(--oc-glow), transparent);
+	animation: oc-pk-in 0.2s var(--out) both;
+}
+
+@keyframes oc-pk-in {
+	from {
+		opacity: 0;
+		transform: translateX(-6px);
+	}
+}
+
+/* ------------------------------------------------------------------- text */
+
+.oc-pk-text {
+	position: relative;
+	display: block;
+}
+
+.oc-pk-t {
+	display: -webkit-box;
+	overflow: hidden;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 2;
+	font-size: 14px;
+	font-weight: 600;
+	line-height: 1.3;
+}
+
+.oc-pk-st {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	margin-top: 3px;
+	white-space: nowrap;
+	color: var(--oc-3);
+}
+
+.oc-pk-dot {
+	flex: none;
+	width: 7px;
+	height: 7px;
+	border-radius: 50%;
+	background: var(--oc-tone);
+}
+
+.oc-pk-now {
+	flex: none;
+	font-weight: 550;
+	color: color-mix(in srgb, var(--oc-tone) 80%, var(--oc-1));
+}
+
+.oc-pk-none .oc-pk-now {
+	color: var(--oc-3);
+}
+
+.oc-pk-fire .oc-pk-now {
+	color: var(--oc-heat);
+}
+
+.oc-pk-fire.oc-pk3 .oc-pk-now {
+	color: var(--oc-fh);
+}
+
+.oc-pk-where {
+	min-width: 0;
+	margin-inline-start: auto;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.oc-pk-q {
+	display: block;
+	margin-top: 10px;
+	padding: 8px 10px;
+	border-radius: 8px;
+	background: var(--oc-soft, var(--fill-2));
+}
+
+.oc-pk-wait .oc-pk-q,
+.oc-pk-err .oc-pk-q {
+	background: color-mix(in srgb, var(--oc-tone) 12%, transparent);
+	box-shadow: inset 2px 0 0 var(--oc-tone);
+}
+
+.oc-rtl .oc-pk-wait .oc-pk-q,
+.oc-rtl .oc-pk-err .oc-pk-q {
+	box-shadow: inset -2px 0 0 var(--oc-tone);
+}
+
+.oc-pk-k {
+	color: var(--oc-3);
+}
+
+.oc-pk-q > .oc-pk-k {
+	display: block;
+	margin-bottom: 2px;
+	font-size: 11.5px;
+}
+
+.oc-pk-s {
+	display: -webkit-box;
+	overflow: hidden;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 3;
+	overflow-wrap: anywhere;
+}
+
+.oc-pk-f {
+	display: flex;
+	flex-direction: column;
+	gap: 7px;
+	margin-top: 12px;
+}
+
+.oc-pk-l {
+	display: flex;
+	gap: 14px;
+	white-space: nowrap;
+}
+
+.oc-pk-v {
+	flex: 1 1 0;
+	min-width: 0;
+	overflow: hidden;
+	text-align: end;
+	text-overflow: ellipsis;
+	font-variant-numeric: tabular-nums;
+}
+
+.oc-pk-bar {
+	--oc-bar: var(--accent);
+	position: relative;
+	display: block;
+	height: 4px;
+	margin-top: -3px;
+	border-radius: 2px;
+	background: var(--oc-track, var(--fill-4));
+}
+
+.oc-pk-high {
+	--oc-bar: var(--warn);
+}
+
+.oc-pk-full {
+	--oc-bar: var(--bad);
+}
+
+.oc-pk-fill {
+	display: block;
+	width: var(--oc-pct);
+	height: 100%;
+	border-radius: 2px;
+	background: var(--oc-bar);
+}
+
+.oc-pk-hint {
+	margin-top: -2px;
+	color: color-mix(in srgb, var(--oc-bar, var(--warn)) 72%, var(--oc-1));
+}
+
+/* On a burning chat the bar burns down like a fuse. */
+.oc-pk-fire .oc-pk-bar {
+	margin-top: 3px;
+}
+
+.oc-pk-fire .oc-pk-fill {
+	background: linear-gradient(90deg, var(--oc-fl), var(--oc-fh));
+}
+
+.oc-pk-fire .oc-pk-hint {
+	color: color-mix(in srgb, var(--oc-heat) 80%, var(--oc-1));
+}
+
+.oc-pk-fire.oc-pk3 .oc-pk-hint {
+	color: #ffd98f;
+}
+
+.oc-pk-ice .oc-pk-fill {
+	background: linear-gradient(90deg, var(--oc-ice2), var(--oc-ice));
+}
+
+.oc-pk-ice.oc-pk3 .oc-pk-hint {
+	color: var(--oc-ice);
+}
+
+.oc-pk-fuse {
+	position: absolute;
+	inset-inline-start: var(--oc-pct);
+	bottom: 0;
+	display: block;
+	width: 11px;
+	height: 11px;
+	margin-inline-start: -6px;
+	filter: drop-shadow(0 0 4px var(--oc-fl));
+	transform-origin: 50% 100%;
+	animation: oc-flick 0.42s ease-in-out infinite alternate;
+}
+
+.oc-pk-fuse > svg {
+	display: block;
+	width: 100%;
+	height: 100%;
+}
+
+.oc-pk-fuse .oc-flame-o {
+	fill: var(--oc-fh);
+}
+
+.oc-pk-fuse .oc-flame-n {
+	fill: var(--oc-fc);
+}
+
+/* ------------------------------------------------------------------- skin */
+
+/* The state's edge and ground, spreading from the arrow. */
+.oc-pk-skin {
+	position: absolute;
+	inset: 0;
+	display: block;
+	overflow: hidden;
+	border-radius: 12px;
+	background: var(--oc-tone);
+	animation: oc-pk-spread 0.42s cubic-bezier(0.3, 0.1, 0.3, 1) both;
+}
+
+@keyframes oc-pk-spread {
+	from {
+		clip-path: circle(0px at 0 50%);
+	}
+	to {
+		clip-path: circle(520px at 0 50%);
+	}
+}
+
+.oc-pk-in {
+	position: absolute;
+	inset: 1.4px;
+	display: block;
+	border-radius: 10.6px;
+	background:
+		radial-gradient(190px 130px at 0 50%, color-mix(in srgb, var(--oc-tone) 9%, transparent), transparent),
+		var(--oc-ground, linear-gradient(var(--oc-pop), var(--oc-pop)));
+}
+
+.oc-pk-foot {
+	position: absolute;
+	left: 1px;
+	right: 1px;
+	bottom: 1px;
+	display: block;
+	height: calc(var(--oc-strip) + 6px);
+	overflow: hidden;
+	border-radius: 0 0 11px 11px;
+}
+
+.oc-pk-side {
+	position: absolute;
+	inset: 0;
+	display: block;
+}
+
+.oc-pk-arrow {
+	position: relative;
+	display: block;
+	width: 12px;
+	height: 24px;
+	filter: drop-shadow(0 0 5px color-mix(in srgb, var(--oc-tone) 60%, transparent));
+	transform-origin: 100% 50%;
+	animation: oc-pk-arrow 0.3s var(--out) both;
+}
+
+.oc-pk-arrow > svg {
+	display: block;
+	width: 100%;
+	height: 100%;
+}
+
+.oc-pk-arrow path {
+	fill: var(--oc-tone);
+}
+
+.oc-pk-arrow .oc-pk-lit {
+	fill: #fff;
+}
+
+.oc-pk-none .oc-pk-arrow {
+	filter: none;
+}
+
+@keyframes oc-pk-arrow {
+	from {
+		opacity: 0;
+		transform: scale(0.4);
+	}
+}
+
+/* fire */
+.oc-pk-fire .oc-pk-skin {
+	background: linear-gradient(
+		0deg,
+		var(--oc-fc),
+		var(--oc-fh) 22%,
+		color-mix(in srgb, var(--oc-fl) 70%, transparent) 62%,
+		color-mix(in srgb, var(--oc-fl) 34%, transparent)
+	);
+}
+
+.oc-pk-fire .oc-pk-foot {
+	mask-image: linear-gradient(0deg, #000 72%, transparent);
+}
+
+.oc-pk-fire .oc-pk-arrow {
+	animation:
+		oc-pk-arrow 0.3s var(--out) both,
+		oc-pk-burn 0.7s 0.3s ease-in-out infinite alternate;
+}
+
+@keyframes oc-pk-burn {
+	from {
+		transform: scaleX(0.9);
+	}
+	to {
+		transform: scaleX(1.12);
+	}
+}
+
+/* ice */
+.oc-pk-ice .oc-pk-skin {
+	background: linear-gradient(
+		180deg,
+		color-mix(in srgb, var(--oc-ice) 60%, transparent),
+		color-mix(in srgb, var(--oc-ice2) 40%, transparent)
+	);
+}
+
+.oc-pk-ice.oc-pk3 .oc-pk-skin {
+	background: linear-gradient(180deg, #fff, var(--oc-ice2));
+}
+
+.oc-pk .oc-snow {
+	left: 3px;
+	right: 3px;
+	top: -5px;
+	z-index: auto;
+}
+
+.oc-pk .oc-icl {
+	left: 10px;
+	right: 10px;
+	top: calc(100% - 1px);
+	z-index: auto;
+}
+
+.oc-pk .oc-k1 {
+	right: 14px;
+	width: 84px;
+	height: 31px;
+	opacity: 0.92;
+}
+
+.oc-pk .oc-k2,
+.oc-pk .oc-k3 {
+	left: 12px;
+	right: auto;
+	width: 46px;
+	height: 15px;
+	opacity: 0.75;
+}
+
+.oc-pk2 .oc-k1 {
+	width: 60px;
+	height: 22px;
+}
+
+.oc-pk-flake {
+	position: absolute;
+	left: var(--oc-l);
+	top: 4px;
+	display: block;
+	width: 2.5px;
+	height: 2.5px;
+	border-radius: 50%;
+	background: #fff;
+	opacity: 0;
+	animation: oc-pk-fall calc(var(--oc-d) * 1ms) linear infinite calc(var(--oc-o) * -1ms);
+}
+
+@keyframes oc-pk-fall {
+	0% {
+		opacity: 0;
+	}
+	12%,
+	70% {
+		opacity: 0.85;
+	}
+	100% {
+		opacity: 0;
+		transform: translate(var(--oc-dx), 230px);
+	}
+}
+
+/* working and waiting: lights that run around the edge, one for each subagent */
+.oc-pk-work .oc-pk-skin {
+	background: color-mix(in srgb, var(--oc-tone) 24%, var(--oc-pop));
+}
+
+.oc-pk-wait .oc-pk-skin {
+	background: color-mix(in srgb, var(--oc-tone) 42%, var(--oc-pop));
+}
+
+.oc-pk-beam {
+	position: absolute;
+	left: 50%;
+	top: 50%;
+	display: block;
+	width: 620px;
+	height: 620px;
+	margin: -310px 0 0 -310px;
+	background: repeating-conic-gradient(
+		transparent 0%,
+		transparent calc(var(--oc-step) * 0.3),
+		var(--oc-tone) calc(var(--oc-step) * 0.92),
+		#fff calc(var(--oc-step) * 0.945),
+		transparent calc(var(--oc-step) * 0.96),
+		transparent var(--oc-step)
+	);
+	animation: oc-spin 6s linear infinite;
+}
+
+.oc-pk-wait .oc-pk-beam {
+	animation-duration: 4.2s;
+}
+
+.oc-pk-ping {
+	position: absolute;
+	left: -16px;
+	top: 50%;
+	display: block;
+	width: 44px;
+	height: 44px;
+	margin-top: -22px;
+	border: 1.6px solid var(--oc-tone);
+	border-radius: 50%;
+	opacity: 0;
+	animation: oc-pk-ping 2.1s ease-out infinite;
+}
+
+.oc-pk-ping2 {
+	animation-delay: 1.05s;
+}
+
+@keyframes oc-pk-ping {
+	0% {
+		opacity: 0.9;
+		transform: scale(0.3);
+	}
+	100% {
+		opacity: 0;
+		transform: scale(1.35);
+	}
+}
+
+/* failed: a neon edge and a cut wire */
+.oc-pk-err .oc-pk-skin {
+	animation:
+		oc-pk-spread 0.42s cubic-bezier(0.3, 0.1, 0.3, 1) both,
+		oc-neon 3.2s 0.42s linear 4;
+}
+
+.oc-pk-err .oc-pk-arrow {
+	animation:
+		oc-pk-arrow 0.3s var(--out) both,
+		oc-neon 3.2s 0.42s linear 4;
+}
+
+.oc-pk-wire {
+	left: 14px;
+	right: 14px;
+	bottom: 6px;
+	height: 18px;
+	overflow: visible;
+}
+
+.oc-pk-wire > svg {
+	display: block;
+	width: 100%;
+	height: 100%;
+}
+
+.oc-pk-wire path {
+	fill: none;
+	stroke: var(--oc-tone);
+	stroke-width: 1.6;
+	stroke-linecap: round;
+	stroke-linejoin: round;
+}
+
+.oc-pk-wire .oc-pk-arc {
+	stroke: color-mix(in srgb, var(--oc-tone) 45%, #fff);
+	stroke-width: 1.4;
+	opacity: 0;
+	animation: oc-pk-arc 2.3s linear infinite;
+}
+
+.oc-pk-wire .oc-pk-arc2 {
+	animation-delay: 0.09s;
+}
+
+@keyframes oc-pk-arc {
+	0%,
+	58%,
+	64%,
+	70%,
+	100% {
+		opacity: 0;
+	}
+	60%,
+	62%,
+	67% {
+		opacity: 1;
+	}
+}
+
+/* done: one sweep, then still */
+.oc-pk-done .oc-pk-skin {
+	background: linear-gradient(90deg, var(--oc-tone), color-mix(in srgb, var(--oc-tone) 34%, var(--oc-pop)));
+}
+
+.oc-pk-sweep {
+	position: absolute;
+	inset: 0;
+	display: block;
+	background: linear-gradient(
+		105deg,
+		transparent 38%,
+		color-mix(in srgb, var(--oc-tone) 34%, transparent) 50%,
+		transparent 62%
+	);
+	transform: translateX(-100%);
+	animation: oc-pk-sweep 0.95s 0.28s cubic-bezier(0.4, 0, 0.2, 1) both;
+}
+
+@keyframes oc-pk-sweep {
+	to {
+		transform: translateX(100%);
+	}
+}
+
+.oc-pk-calm .oc-pk-card,
+.oc-pk-calm .oc-pk-skin,
+.oc-pk-calm .oc-pk-arrow {
+	animation: none;
+}
+
+/* The endless ones of this sheet, as in fx.css. */
+@media (prefers-reduced-motion: reduce) {
+	.oc-pk-fuse,
+	.oc-pk-fire .oc-pk-arrow,
+	.oc-pk-flake,
+	.oc-pk-ping,
+	.oc-pk-wire .oc-pk-arc {
+		animation: none;
+	}
+
+	.oc-pk-beam {
+		display: none;
+	}
+}

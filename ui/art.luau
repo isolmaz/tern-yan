@@ -297,6 +297,40 @@ do
 	end
 end
 
+-- What rises and falls on the hover card keeps to the margins beside its text.
+local function beside(n: number, class: string, up: number, time: number, seed: number): { any }
+	local r, parts = seeded(seed), {}
+	for i = 1, n do
+		local left = if i % 2 == 0 then 97.7 + r() * 1.2 else 0.4 + r() * 1.2
+		local rise, aside, took = up * (0.5 + r() * 0.6), r() * 5 - 2.5, time * (0.8 + r() * 0.6)
+		parts[i] = {
+			class = class,
+			["--oc-l"] = percent(left),
+			["--oc-up"] = px(-rise),
+			["--oc-dx"] = px(aside),
+			["--oc-d"] = math.round(took),
+			["--oc-o"] = math.round(r() * took),
+		}
+	end
+	return parts
+end
+
+art.rising = perLevel(function(parts, level)
+	for i, part in beside(({ 3, 6, 12 })[level], "oc-ember", 210, 2000, 31) do
+		parts[i] = part
+	end
+end)
+art.falling = beside(8, "oc-pk-flake", 0, 5200, 17)
+
+art.arrow = drawing("0 0 12 24", '<path d="M12 1.500 2.100 10.500a2 2 0 0 0 0 3L12 22.500Z"/>')
+art.shard = drawing("0 0 12 24", '<path class="oc-pk-lit" d="M12 1.500 1 12l11-2.500z"/><path d="M1 12l11-2.500V22.500z"/>')
+art.wire = drawing(
+	"0 0 264 18",
+	'<path d="M0 9H112q5 0 6-3M264 9H152q-5 0-6 3"/>'
+		.. '<path class="oc-pk-arc" d="M119 6l6 6 3-8 5 9 4-7 8 6"/>'
+		.. '<path class="oc-pk-arc oc-pk-arc2" d="M119 6l5-3 4 8 6-9 3 9 8 1"/>'
+)
+
 art.shards = {}
 do
 	local r = seeded(37)

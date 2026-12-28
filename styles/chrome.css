@@ -210,3 +210,71 @@ html.tabs-v.tabs-auto.tn-widgets:is(.lay-studio, .lay-rail, .lay-float)
 	~ nav#tabbar {
 	bottom: var(--tn-wg-height);
 }
+
+/*
+ * Tern's notices stand over the foot of the column, shaped like our card for a waiting chat (`.oc-need`), and over that
+ * card while it shows. Tern puts them at the bottom center of the window. Their icon stands in the left padding.
+ */
+html.tabs-v aside#sidebar:has(> .plugin-mount[data-plugin='yan'] .oc-root) ~ .toast {
+	--yan-tone: var(--ok);
+	left: 10px;
+	bottom: calc(var(--tn-wg-height, 0px) + 62px);
+	flex-wrap: wrap;
+	gap: 3px 9px;
+	box-sizing: border-box;
+	width: max(calc(var(--vt-w, 254px) - 20px), 210px);
+	height: auto;
+	padding: 11px 12px 11px 38px;
+	border-radius: 12px;
+	box-shadow: 0 8px 28px color-mix(in srgb, var(--yan-tone) 16%, transparent), var(--pop-shadow);
+	font-size: 13px;
+	line-height: 1.4;
+	transform: none;
+
+	&.err {
+		--yan-tone: var(--bad);
+	}
+
+	&.warn {
+		--yan-tone: var(--warn);
+	}
+
+	&.info {
+		--yan-tone: var(--accent);
+	}
+
+	&:not(.swap, .closing) {
+		animation: yan-toast 0.5s cubic-bezier(0.2, 1.35, 0.35, 1) backwards;
+	}
+
+	.ico {
+		color: var(--yan-tone);
+	}
+
+	.toast-sub {
+		flex: 1 0 100%;
+		max-width: none;
+		white-space: normal;
+	}
+
+	.toast-act {
+		margin: 4px 0 0;
+	}
+}
+
+html.tabs-v aside#sidebar:has(> .plugin-mount[data-plugin='yan'] .oc-need) ~ .toast {
+	bottom: calc(var(--tn-wg-height, 0px) + 182px);
+}
+
+@keyframes yan-toast {
+	from {
+		opacity: 0;
+		transform: translateY(22px) scale(0.94);
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	html.tabs-v aside#sidebar:has(> .plugin-mount[data-plugin='yan'] .oc-root) ~ .toast:not(.swap, .closing) {
+		animation: none;
+	}
+}

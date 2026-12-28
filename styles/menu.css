@@ -73,7 +73,7 @@ button.oc-it:disabled {
 
 .oc-it-k {
 	flex: none;
-	padding-left: 18px;
+	padding-inline-start: 18px;
 	font-size: 12.5px;
 	font-variant-numeric: tabular-nums;
 	color: var(--oc-4);
@@ -226,7 +226,11 @@ button.oc-it:disabled {
 }
 
 .oc-num {
-	text-align: right;
+	text-align: end;
+}
+
+.oc-num > .oc-acct-s {
+	white-space: normal;
 }
 
 .oc-two {
@@ -299,7 +303,7 @@ button.oc-it:disabled {
 	flex-direction: column;
 	width: 214px;
 	padding: 10px;
-	border-right: 1px solid var(--l2);
+	border-inline-end: 1px solid var(--l2);
 	background: var(--fill-1);
 }
 
@@ -394,7 +398,7 @@ button.oc-it:disabled {
 
 .oc-pf-t {
 	margin-bottom: 18px;
-	padding-right: 30px;
+	padding-inline-end: 30px;
 	font-size: 21px;
 	font-weight: 550;
 }
@@ -409,7 +413,7 @@ button.oc-it:disabled {
 .oc-pf-x {
 	position: absolute;
 	top: 14px;
-	right: 14px;
+	inset-inline-end: 14px;
 	width: 28px;
 	height: 28px;
 }
@@ -471,7 +475,7 @@ button.oc-it:disabled {
 }
 
 .oc-seg-b + .oc-seg-b {
-	border-left: 1px solid var(--l2);
+	border-inline-start: 1px solid var(--l2);
 }
 
 .oc-seg-b:hover {

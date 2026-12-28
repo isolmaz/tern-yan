@@ -4,10 +4,11 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as pause } from "node:timers/promises";
+import { modelInfo } from "./catalog.mjs";
 import { adoptProjects, onAnswer, onFinished, onLive, onShared, reduce, settle, warnings } from "./actions.mjs";
 import { attribute, paces, readAccounts } from "./limits.mjs";
-import { buildModel, currentAccounts, survey } from "./model.mjs";
-import { folderKind, profileRoots, projectId, SessionIndex } from "./sessions.mjs";
+import { buildModel, currentAccounts, prose, survey } from "./model.mjs";
+import { folderKind, profileRoots, projectId, readPeek, SessionIndex } from "./sessions.mjs";
 import { Store, writeAtomic } from "./store.mjs";
 
 const MODEL_GAP = 50;
@@ -17,6 +18,11 @@ const SESSIONS_EVERY = 5000;
 const LIMITS_EVERY = 30_000;
 const AGES_EVERY = 60_000;
 const WATCH_SETTLE = 20;
+/** A pointer that only crosses a chat has left it by then. */
+const PEEK_SETTLE = 80;
+/** Longest answer and task name on the hover card, in characters. */
+const SAYS_MAX = 260;
+const TASK_MAX = 60;
 /** Folders on this computer answer within milliseconds; the first list does not wait longer for a share that is off. */
 const FOLDERS_WAIT = 500;
 
@@ -30,6 +36,7 @@ const input = {
   now: Date.now(), status: "loading", lang: "en", motion: true, home, state: null,
   sessions: new Map(), lives: new Map(), win: null, kinds: new Map(), profiles: [],
   limits: { accounts: [], uses: new Map(), spend: new Map(), paces: new Map() },
+  peek: null, // the chat under the pointer: {id, seen}
 };
 let store = null;
 let index;
@@ -48,6 +55,33 @@ function schedule() {
   publishing ??= setTimeout(publish, Math.max(0, publishedAt + MODEL_GAP - performance.now()));
 }
 
+let told = "";
+let untold = false; // the last write failed, which is reported once
+
+/** Tells the omp part which chats and projects go on by themselves after a limit; it acts on this without a running core too. */
+function tellResumes() {
+  const { state } = input;
+  const text = JSON.stringify({ v: 1, on: state.opts.resume, own: state.resumes });
+  if (text === told) return;
+  // Settings that cannot be read yet are no choice of the user, and another window may just have saved a newer one.
+  if (!store.sync()) {
+    setTimeout(schedule, LIVES_EVERY);
+    return;
+  }
+  // Saved first: another window that reads an older choice would write that one back.
+  store.flush();
+  if (input.state !== state) return; // the change is published next
+  try {
+    writeAtomic(join(bridge, "resume.json"), text);
+    told = text;
+    untold = false;
+  } catch (error) {
+    if (!untold) complain("could not save which chats go on after a limit", error);
+    untold = true;
+    setTimeout(schedule, LIVES_EVERY);
+  }
+}
+
 function publish() {
   publishing = null;
   publishedAt = performance.now();
@@ -61,6 +95,7 @@ function publish() {
     store.set(state);
     view = survey(input);
   }
+  if (input.status === "ready") tellResumes();
   const model = buildModel(input, view);
   const body = JSON.stringify(model);
   if (body === sent) return;
@@ -102,6 +137,7 @@ function learnFolders() {
   for (const { cwd } of input.sessions.values()) learn(cwd);
   for (const cwd of Object.values(input.state.folders)) learn(cwd);
   for (const { cwd } of input.win?.agents ?? []) learn(cwd);
+  for (const { cwd } of input.lives.values()) learn(cwd);
 }
 
 function commit({ state, effects = [] }) {
@@ -121,6 +157,54 @@ function queueRename(id, rename) {
   }
 }
 
+const models = new Map(); // profile, provider and model -> what omp's catalog says
+
+function describeModel(prof, { provider, model }) {
+  const key = `${prof} ${provider} ${model}`;
+  let info = models.get(key);
+  if (!info) {
+    const root = profileRoots(ompHome).find(({ id }) => id === prof);
+    info = root ? modelInfo(root.dir, provider, model) : {};
+    // omp may list the model later.
+    if (info.name) models.set(key, info);
+  }
+  return { model: info.name ?? model.split("/").at(-1), max: info.max };
+}
+
+let peeks = 0;
+let wanted = ""; // the chat of the last request, whose card may still be on its way
+
+/** Reads the hover card's facts of one chat; an empty id ends it. Its text stays in memory and never reaches a file. */
+async function peek(id) {
+  const turn = ++peeks;
+  wanted = id;
+  let next = null;
+  if (id && id !== input.peek?.id) await pause(PEEK_SETTLE);
+  if (turn !== peeks) return;
+  if (id) {
+    next = { id, seen: {} };
+    const session = input.sessions.get(id), file = session?.file ?? input.lives.get(id)?.file;
+    try {
+      if (file) {
+        const { says, tasks, provider, model, ...seen } = await readPeek(file);
+        next.seen = seen;
+        if (model) Object.assign(seen, describeModel(session?.prof, { provider, model }));
+        if (says || tasks) {
+          // Loaded here so that a Node.js that cannot run TypeScript loses only the card's texts.
+          const { oneLine } = await import("../omp/yan-bridge.ts");
+          if (says) seen.says = oneLine(prose(says), SAYS_MAX);
+          if (tasks) seen.tasks = { ...tasks, now: tasks.now && oneLine(tasks.now, TASK_MAX) };
+        }
+      }
+    } catch (error) {
+      complain("could not read a chat", error);
+    }
+  }
+  if (turn !== peeks || (!next && !input.peek)) return;
+  input.peek = next;
+  schedule();
+}
+
 let refreshing = false;
 let refreshAgain = false;
 
@@ -137,6 +221,7 @@ async function refreshSessions(fresh = false) {
       if (await index.refresh(Date.now())) {
         weigh();
         schedule();
+        if (wanted) peek(wanted);
       }
     } while (refreshAgain);
   } catch (error) {
@@ -156,12 +241,22 @@ function weigh() {
   };
 }
 
+/** The providers' names, which the omp part takes from omp; none before it ran. */
+function readProviders() {
+  try {
+    const names = Object.entries(JSON.parse(readFileSync(join(bridge, "providers.json"), "utf8")));
+    return Object.fromEntries(names.filter(([, name]) => typeof name === "string"));
+  } catch {
+    return {};
+  }
+}
+
 function refreshLimits() {
   input.now = Date.now();
   try {
     const roots = profileRoots(ompHome);
     input.profiles = roots.map(({ id }) => ({ id }));
-    recorded = readAccounts(roots, input.now);
+    recorded = readAccounts(roots, input.now, readProviders());
     weigh();
   } catch (error) {
     complain("could not read the limits", error);
@@ -179,7 +274,11 @@ const isText = (value) => value === undefined || typeof value === "string";
 const isLive = (value) =>
   typeof value?.id === "string" && typeof value.file === "string" && [value.pid, value.at, value.subs].every(Number.isFinite) &&
   Array.isArray(value.bg) && value.bg.every((job) => typeof job?.label === "string") &&
-  [value.ask, value.err, value.done, value.title].every(isText);
+  [value.cwd, value.ask, value.err, value.done, value.title].every(isText) &&
+  (value.until === undefined || Number.isFinite(value.until)) &&
+  (value.plan === undefined || value.plan === true) &&
+  (value.mem === undefined || [value.mem?.used, value.mem?.max].every(Number.isFinite)) &&
+  (value.who === undefined || (Array.isArray(value.who) && value.who.every((name) => typeof name === "string")));
 
 function isAlive(pid) {
   try {
@@ -300,12 +399,12 @@ const listOf = (value) => (Array.isArray(value) ? value : []);
 const HANDLERS = {
   hello({ data, lang }) {
     if (store) return;
-    input.lang = lang === "tr" ? "tr" : "en";
+    input.lang = lang;
     start(data);
   },
   live({ lang, motion, confirmClose, focused, focusedPane, active, tabs, agents, tern }) {
     const before = input.win;
-    input.lang = lang === "tr" ? "tr" : "en";
+    input.lang = lang;
     input.motion = motion !== false;
     input.win = {
       focused: focused ?? null, focusedPane: focusedPane ?? null, active: active === true, tabs: listOf(tabs), agents: listOf(agents), tern, confirmClose,
@@ -317,6 +416,10 @@ const HANDLERS = {
     refreshSessions(true);
   },
   ui({ a, v }) {
+    if (a === "peek") {
+      peek(String(listOf(v)[0] ?? ""));
+      return;
+    }
     learnFolders();
     commit(reduce(input.state, { a, v: listOf(v).map(String) }, input));
   },

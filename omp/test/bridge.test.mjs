@@ -4,7 +4,31 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
+import { registerHooks } from "node:module";
 import bridge from "../yan-bridge.ts";
+
+/** omp's `retry.waitForUsageReset`: the user's own value and what an extension puts over it. */
+const setting = {
+  own: false,
+  over: undefined,
+  get: () => setting.over ?? setting.own,
+  override: (_scope, value) => (setting.over = value),
+  clearOverride: () => (setting.over = undefined),
+};
+const CEILING = 300_000;
+globalThis.yanTest = { "retry.waitForUsageReset": setting, "retry.maxDelayMs": { get: () => CEILING } };
+/** What the bridge imports from omp. */
+const OMP = {
+  "@oh-my-pi/pi-coding-agent/config/registry": "export const lookup = (id) => globalThis.yanTest[id];",
+  "@oh-my-pi/pi-ai/error": `
+    export const Flag = { Transient: 1, UsageLimit: 8 };
+    export const is = (id, flag) => (id & flag) !== 0;
+    export const isUsageLimit = (message) => message.includes("usage limit");`,
+};
+registerHooks({
+  resolve: (name, context, next) =>
+    Object.hasOwn(OMP, name) ? { url: `data:text/javascript,${encodeURIComponent(OMP[name])}`, shortCircuit: true } : next(name, context),
+});
 
 /** Starts the bridge on a recorded omp API; `omp` holds what that API answers. */
 function start(t, { mode = "tui", kind = "main" } = {}) {
@@ -14,7 +38,9 @@ function start(t, { mode = "tui", kind = "main" } = {}) {
   const handlers = new Map();
   const channels = new Map();
   let tick = () => {};
-  const omp = { id: "s1", title: undefined, jobs: [], approvals: [], renames: [] };
+  const omp = { id: "s1", title: undefined, jobs: [], approvals: [], renames: [], sent: [], aborts: 0, idle: true, cwd: "C:\\projects\\orbit" };
+  setting.own = false;
+  setting.over = undefined;
 
   bridge({
     on: (event, handler) => handlers.set(event, handler),
@@ -24,6 +50,8 @@ function start(t, { mode = "tui", kind = "main" } = {}) {
         return () => channels.delete(channel);
       },
     },
+    pi: { settings: {} },
+    sendUserMessage: (text) => omp.sent.push(text),
     getSessionName: () => omp.title,
     async setSessionName(name) {
       omp.renames.push(name);
@@ -33,13 +61,18 @@ function start(t, { mode = "tui", kind = "main" } = {}) {
 
   const ctx = {
     mode,
+    // As in omp: what the folder was when this context was made.
+    cwd: omp.cwd,
     agent: { kind },
-    isIdle: () => true,
+    isIdle: () => omp.idle,
+    abort: () => (omp.aborts += 1),
     sessionManager: {
       getSessionId: () => omp.id,
+      getCwd: () => omp.cwd,
       getSessionFile: () => join("sessions", `${omp.id}.jsonl`),
     },
     getAsyncJobSnapshot: () => ({ running: omp.jobs, recent: [] }),
+    getContextUsage: () => omp.usage,
     getPendingToolApprovals: () => omp.approvals,
     setInterval(callback) {
       tick = callback;
@@ -67,13 +100,20 @@ function start(t, { mode = "tui", kind = "main" } = {}) {
     }
     assert.fail(`never held: ${check}\nlive: ${JSON.stringify(live(omp.id))}`);
   };
+  /** Lets the timer run often enough for the bridge to act on everything it finds. */
+  const polls = async () => {
+    for (let turn = 0; turn < 8; turn += 1) {
+      tick();
+      await delay(10);
+    }
+  };
 
   t.after(async () => {
     await emit("session_shutdown");
     rmSync(dir, { recursive: true, force: true });
   });
   emit("session_start");
-  return { dir, omp, emit, live, until, tick: () => tick(), publish: (name, data) => channels.get(name)?.(data) };
+  return { dir, omp, emit, live, until, polls, tick: () => tick(), publish: (name, data) => channels.get(name)?.(data) };
 }
 
 const user = { role: "user", content: "Go" };
@@ -90,6 +130,7 @@ const reply = (text, stopReason = "stop", errorMessage = undefined) => ({
 test("a turn goes from working through a question to done", async (t) => {
   const { emit, live, until } = start(t);
   await until(() => live()?.turn === "idle");
+  assert.equal(live().cwd, "C:\\projects\\orbit");
   assert.equal(live().v, 1);
   assert.equal(live().id, "s1");
   assert.equal(live().file, join("sessions", "s1.jsonl"));
@@ -195,12 +236,13 @@ test("background commands are listed until they end", async (t) => {
 test("subagents count whether they run as jobs or inside a tool call", async (t) => {
   const { omp, emit, live, until, publish } = start(t);
   emit("agent_start");
-  omp.jobs = [{ id: "a1", type: "task", label: "Review" }];
+  omp.jobs = [{ id: "a1", type: "task", label: "Review", agentId: "Reviewer" }];
   emit("tool_execution_start", { toolCallId: "c1", toolName: "task", args: {} });
   publish("task:subagent:lifecycle", { id: "A1", status: "started", parentToolCallId: "c1", detached: true });
   publish("task:subagent:lifecycle", { id: "A2", status: "started", parentToolCallId: "c1" });
   publish("task:subagent:lifecycle", { id: "A3", status: "started", parentToolCallId: "call-of-a-subagent" });
   await until(() => live()?.subs === 2);
+  assert.deepEqual(live().who, ["Reviewer", "A2"]);
 
   publish("task:subagent:lifecycle", { id: "A2", status: "completed", parentToolCallId: "c1" });
   emit("tool_execution_end", { toolCallId: "c1", toolName: "task" });
@@ -214,17 +256,38 @@ test("subagents count whether they run as jobs or inside a tool call", async (t)
   assert.equal(live().turn, "idle");
 });
 
+test("the memory in use is reported in steps of 1%", async (t) => {
+  const { omp, live, until, tick } = start(t);
+  await until(() => live());
+  assert.equal(live().mem, undefined);
+
+  omp.usage = { tokens: 41_100, contextWindow: 200_000, percent: 20.55 };
+  await until(() => live()?.mem);
+  assert.deepEqual(live().mem, { used: 42_000, max: 200_000 });
+
+  const { at } = live();
+  omp.usage = { tokens: 42_900, contextWindow: 200_000, percent: 21.45 };
+  tick();
+  await delay(50);
+  assert.equal(live().at, at, "the same step writes no file");
+
+  omp.usage = { tokens: 43_100, contextWindow: 200_000, percent: 21.55 };
+  await until(() => live()?.mem.used === 44_000);
+});
+
 test("tool approvals and plan reviews wait for the user", async (t) => {
   const { omp, emit, live, until } = start(t);
   emit("agent_start");
   omp.approvals = [{ approvalId: "p1", prompt: { full: "", compact: "Allow tool: bash\nrm -rf build" } }];
   await until(() => live()?.turn === "waiting");
   assert.equal(live().ask, "Allow tool: bash · rm -rf build");
+  assert.equal(live().plan, undefined);
   omp.approvals = [];
   await until(() => live()?.turn === "working");
 
   emit("plan_review_requested", { reviewId: "r1", title: "Move saves" });
-  await until(() => live()?.ask === "Plan review: Move saves");
+  await until(() => live()?.ask === "Move saves");
+  assert.equal(live().plan, true);
   emit("plan_review_resolved", { reviewId: "r1", choice: "execute" });
   await until(() => live()?.turn === "working");
 });
@@ -421,4 +484,216 @@ test("a password after Basic is hidden, the word itself in a sentence is not", a
   assert.deepEqual(live().bg.map((job) => job.label), [
     "curl -H 'Authorization: Basic …' x.dev", "send Bearer …", "Use Basic authentication or OAuth?", "Basic calculator app",
   ]);
+});
+
+const choose = (dir, on, own = {}) => writeFileSync(join(dir, "resume.json"), JSON.stringify({ v: 1, on, own }));
+const atLimit = { ...reply("", "error", "429 usage limit"), errorId: 8 };
+const wait = (delayMs) => ({ delayMs, errorId: 8, errorMessage: "429 usage limit" });
+const FOLDER = "c:\\projects\\orbit";
+
+test("a chat waits for its limit when its own choice, its project's or the setting says so, in this order", async (t) => {
+  const { dir, omp, until, polls, emit } = start(t);
+  choose(dir, false);
+  await polls();
+  assert.equal(setting.get(), false);
+  choose(dir, true);
+  await until(() => setting.get() === true);
+  choose(dir, true, { [FOLDER]: false });
+  await until(() => setting.get() === false);
+  choose(dir, true, { [FOLDER]: false, s1: true });
+  await until(() => setting.get() === true);
+  choose(dir, true, { [FOLDER]: true, s1: false });
+  await until(() => setting.get() === false);
+  // Another chat in the same omp has no choice of its own.
+  omp.id = "s2";
+  emit("session_switch");
+  await until(() => setting.get() === true);
+  assert.deepEqual(omp.sent, []);
+});
+
+test("omp's own setting counts again as it is by then, once the sidebar has no choice", async (t) => {
+  const { dir, until, polls } = start(t);
+  setting.own = true;
+  choose(dir, false);
+  await polls();
+  assert.deepEqual([setting.get(), setting.over], [true, undefined]);
+  choose(dir, false, { s1: false });
+  await until(() => setting.get() === false);
+  choose(dir, false);
+  await until(() => setting.get() === true);
+  choose(dir, true);
+  await until(() => setting.over === true);
+  setting.own = false;
+  choose(dir, false);
+  await until(() => setting.get() === false);
+});
+
+test("a chat that already stopped at its limit is asked once to go on", async (t) => {
+  const { dir, omp, emit, until, polls, live } = start(t);
+  await delay(30);
+  emit("agent_start");
+  emit("agent_end", { messages: [user, atLimit] });
+  choose(dir, true);
+  await until(() => omp.sent.length > 0);
+  assert.deepEqual(omp.sent, ["Continue."]);
+
+  // omp meets the limit again and now waits; if it stops all the same, nobody asks a second time.
+  emit("agent_start");
+  emit("auto_retry_start", wait(7_200_000));
+  await until(() => live()?.until > Date.now() + 7_000_000);
+  emit("auto_retry_end", { success: false });
+  emit("agent_end", { messages: [user, atLimit] });
+  await until(() => live()?.until === undefined);
+  choose(dir, true, { s2: true });
+  await polls();
+  assert.equal(omp.sent.length, 1);
+});
+
+test("a chat that stopped for another reason is left alone", async (t) => {
+  const { dir, omp, emit, until, polls } = start(t);
+  await delay(30);
+  emit("agent_start");
+  emit("agent_end", { messages: [user, { ...reply("", "error", "500 overloaded"), errorId: 1 }] });
+  choose(dir, true);
+  await until(() => setting.get() === true);
+  await polls();
+  assert.deepEqual(omp.sent, []);
+});
+
+test("turning it off ends a wait, and turning it on again takes the chat up", async (t) => {
+  const { dir, omp, emit, until, polls, live } = start(t);
+  choose(dir, true);
+  await until(() => setting.get() === true);
+  emit("agent_start");
+  emit("auto_retry_start", wait(7_200_000));
+  await until(() => live()?.until !== undefined);
+  assert.equal(omp.aborts, 0);
+  choose(dir, false);
+  await until(() => omp.aborts === 1);
+  assert.equal(setting.get(), false);
+  // omp takes the failed answer out of the chat while it waits, so the end does not name the limit.
+  emit("auto_retry_end", { success: false });
+  emit("agent_end", { messages: [user, reply("", "aborted")] });
+  await polls();
+  assert.deepEqual(omp.sent, []);
+  choose(dir, true);
+  await until(() => omp.sent.length > 0);
+  await polls();
+  assert.deepEqual([omp.sent, omp.aborts], [["Continue."], 1]);
+});
+
+test("a chat follows the choice of the folder it is in now, and a move alone never makes it go on", async (t) => {
+  const { dir, omp, emit, live, until, polls } = start(t);
+  const atlas = "c:\\projects\\atlas";
+  choose(dir, true, { [atlas]: false });
+  await until(() => setting.get() === true);
+  omp.cwd = "C:\\projects\\atlas";
+  await until(() => setting.get() === false);
+  assert.equal(live().cwd, omp.cwd);
+
+  emit("agent_start");
+  emit("agent_end", { messages: [user, atLimit] });
+  omp.cwd = "C:\\projects\\orbit";
+  await until(() => setting.get() === true);
+  await polls();
+  assert.deepEqual(omp.sent, []);
+
+  // Another chat of the stopped project, opened in the same omp.
+  omp.id = "s2";
+  omp.cwd = "C:\\projects\\atlas";
+  emit("session_switch");
+  choose(dir, false, { [atlas]: false });
+  await polls();
+  emit("agent_start");
+  emit("agent_end", { messages: [user, atLimit] });
+  choose(dir, true, { [atlas]: false });
+  await polls();
+  assert.deepEqual([omp.sent, setting.get()], [[], false]);
+});
+
+test("a chat that is still busy when it is turned on goes on once omp is idle", async (t) => {
+  const { dir, omp, emit, until, polls } = start(t);
+  choose(dir, false);
+  await polls();
+  emit("agent_start");
+  emit("agent_end", { messages: [user, atLimit] });
+  omp.idle = false;
+  choose(dir, true);
+  await until(() => setting.get() === true);
+  await polls();
+  assert.deepEqual(omp.sent, []);
+  omp.idle = true;
+  await until(() => omp.sent.length > 0);
+  await polls();
+  assert.deepEqual(omp.sent, ["Continue."]);
+
+  // Turned off again, written to by the user, or left for another chat, before omp was idle.
+  for (const change of [
+    () => choose(dir, false),
+    () => (emit("agent_start"), emit("agent_end", { messages: [user, reply("Fine.")] })),
+    () => ((omp.id = "s2"), emit("session_switch")),
+  ]) {
+    choose(dir, false);
+    await until(() => setting.get() === false);
+    emit("agent_start");
+    emit("agent_end", { messages: [user, atLimit] });
+    omp.idle = false;
+    choose(dir, true);
+    await until(() => setting.get() === true);
+    change();
+    await polls();
+    omp.idle = true;
+    await polls();
+    assert.equal(omp.sent.length, 1);
+  }
+});
+
+test("a wait that omp begins after it was turned off is ended too", async (t) => {
+  const { dir, omp, emit, until, polls } = start(t);
+  choose(dir, true);
+  await until(() => setting.get() === true);
+  emit("agent_start");
+  choose(dir, false);
+  await until(() => setting.get() === false);
+  emit("auto_retry_start", wait(7_200_000));
+  assert.equal(omp.aborts, 0, "omp can only be stopped once its wait stands");
+  await until(() => omp.aborts > 0);
+  await polls();
+  assert.equal(omp.aborts, 1);
+});
+
+test("a wait that the user ended is not taken up", async (t) => {
+  const { dir, omp, emit, until, polls, live } = start(t);
+  choose(dir, true);
+  await until(() => setting.get() === true);
+  emit("agent_start");
+  emit("auto_retry_start", wait(7_200_000));
+  await until(() => live()?.until !== undefined);
+  emit("auto_retry_end", { success: false });
+  emit("agent_end", { messages: [user, reply("", "aborted")] });
+  await until(() => live()?.until === undefined);
+  choose(dir, false);
+  await until(() => setting.get() === false);
+  choose(dir, true);
+  await until(() => setting.get() === true);
+  await polls();
+  assert.deepEqual([omp.sent, omp.aborts], [[], 0]);
+});
+
+test("only a wait for a limit is told, and one that omp makes by itself is not ended", async (t) => {
+  const { dir, omp, emit, until, polls, live } = start(t);
+  choose(dir, true);
+  await until(() => setting.get() === true);
+  emit("agent_start");
+  for (const retry of [wait(2_000), { delayMs: 90_000, errorId: 1, errorMessage: "529 overloaded" }]) {
+    emit("auto_retry_start", retry);
+    await polls();
+    assert.deepEqual([live().turn, live().until], ["working", undefined]);
+  }
+  emit("auto_retry_start", wait(CEILING));
+  await until(() => live().until !== undefined);
+  choose(dir, false);
+  await until(() => setting.get() === false);
+  await polls();
+  assert.equal(omp.aborts, 0);
 });

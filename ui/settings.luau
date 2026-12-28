@@ -7,6 +7,7 @@ local PAGES = {
 	{ id = "list", icon = "list" },
 	{ id = "state", icon = "bell" },
 	{ id = "fx", icon = "sparkle" },
+	{ id = "peek", icon = "message-square" },
 	{ id = "prof", icon = "user" },
 	{ id = "keys", icon = "keyboard" },
 	{ id = "link", icon = "link-2" },
@@ -19,36 +20,31 @@ local CHOICE_KEYS = table.freeze({ left = "left", right = "right" })
 local HEAT = { early = { 5, 15, 30 }, normal = { 10, 25, 45 }, late = { 20, 40, 60 } }
 local COLD = { early = { 30, 120, 480 }, normal = { 60, 360, 1440 }, late = { 180, 720, 2880 } }
 
-local LANGUAGES = { en = "English", tr = "Türkçe" }
-
 -- { text, the list's own key } or { text, nil, name in `m.keys` }
 local OURS = {
-	{ "next", nil, "next" },
-	{ "search", nil, "search" },
-	{ "bell", nil, "bell" },
-	{ "new", nil, "new" },
-	{ "settings", nil, "settings" },
-	{ "native", nil, "native" },
+	{ "menu.key.next", nil, "next" },
+	{ "menu.key.search", nil, "search" },
+	{ "menu.key.bell", nil, "bell" },
+	{ "list.newChat", nil, "new" },
+	{ "list.settings", nil, "settings" },
+	{ "menu.key.native", nil, "native" },
 }
 local IN_LIST = {
-	{ "walk", "↑ ↓" },
-	{ "open", "Enter" },
-	{ "rename", "F2" },
-	{ "move", nil, "move" },
-	{ "menu", "⇧ F10" },
-	{ "close", "Delete" },
-	{ "back", "Esc" },
+	{ "menu.key.walk", "↑ ↓" },
+	{ "menu.key.open", "Enter" },
+	{ "menu.key.rename", "F2" },
+	{ "menu.key.move", nil, "move" },
+	{ "menu.key.menu", "⇧ F10" },
+	{ "menu.key.close", "Delete" },
+	{ "menu.key.back", "Esc" },
 }
+-- Commands of Tern.
 local IN_TERN = {
-	{ "menu.tab", nil, "tab" },
-	{ "menu.key.ternRename", nil, "ternRename" },
-	{ "menu.link", nil, "link" },
-	{ "menu.close", nil, "close" },
+	{ "new_tab", nil, "tab" },
+	{ "rename_tab", nil, "ternRename" },
+	{ "copy_session_link", nil, "link" },
+	{ "close_tab", nil, "close" },
 }
-
-local function counted(c, key: string, n: number): string
-	return c.t(if n == 1 then key .. ".one" else key, { n = n })
-end
 
 local function cards(c, page, key: string)
 	return c.k.el(page, key, "div", { class = "oc-cards" })
@@ -69,8 +65,8 @@ local function row(c, card, key: string, title: string, hint: string?, off: bool
 	return node
 end
 
-local function switch(c, card, key: string, hint: string?, off: boolean?)
-	local title = c.t("menu.opt." .. key)
+local function switch(c, card, key: string, hint: string?, off: boolean?, args)
+	local title = c.t("menu.opt." .. key, args)
 	local node = row(c, card, key, title, hint, off)
 	c.k.switch(node, "switch", { ["aria-label"] = title, disabled = off }, c.m.opts[key], function(_, on)
 		c.act("opt", key, if on then 1 else 0)
@@ -217,7 +213,7 @@ function FILL.list(c, page)
 		c.t("menu.opt.hidden"),
 		if none
 			then c.t("menu.hidden.none")
-			else counted(c, "menu.hidden.projects", projects) .. ", " .. counted(c, "menu.chats", chats),
+			else c.t("menu.hidden.projects", { n = projects }) .. ", " .. c.t("menu.chats", { n = chats }),
 		c.t("menu.hidden.go"),
 		function()
 			c.act("unhideAll")
@@ -231,7 +227,8 @@ function FILL.state(c, page)
 	switch(c, card, "bg", c.t("menu.opt.bg.text"))
 	switch(c, card, "confirm")
 	switch(c, card, "wake")
-	switch(c, card, "warn", c.t("menu.opt.warn.text"))
+	switch(c, card, "warn", c.t("menu.opt.warn.text"), nil, { p = c.pct(90) })
+	switch(c, card, "resume", c.t("menu.opt.resume.text"))
 end
 
 local function levels(list, format: (n: number) -> string): string
@@ -261,13 +258,33 @@ function FILL.fx(c, page)
 		{ "pace", c.t("menu.by.pace") },
 		{ "since", c.t("menu.by.since") },
 	}, noFire)
-	local heat = levels(HEAT[o.fireAt], function(n)
-		return c.t("shell.percent", { n = n })
-	end)
-	choice(c, fire, "fireAt", heat, when, noFire)
+	choice(c, fire, "fireAt", levels(HEAT[o.fireAt], c.pct), when, noFire)
 	local ice = cards(c, page, "ice")
 	switch(c, ice, "ice", c.t("menu.opt.ice.text"), off)
 	choice(c, ice, "iceAt", levels(COLD[o.iceAt], c.time), when, noIce)
+end
+
+function FILL.peek(c, page)
+	local o = c.m.opts
+	local off = not o.peek
+	switch(c, cards(c, page, "all"), "peek", c.t("menu.opt.peek.text"))
+	local text = cards(c, page, "text")
+	choice(c, text, "peekMore", c.t("menu.opt.peekMore.text"), {
+		{ false, c.t("menu.peek.short") },
+		{ true, c.t("menu.peek.more") },
+	}, off)
+	switch(c, text, "peekSays", c.t("menu.opt.peekSays.text"), off)
+	local look = cards(c, page, "look")
+	choice(c, look, "peekFx", c.t("menu.opt.peekFx.text"), {
+		{ "full", c.t("menu.peek.full") },
+		{ "calm", c.t("menu.peek.calm") },
+		{ "off", c.t("menu.peek.off") },
+	}, off or not o.fxAll)
+	choice(c, look, "peekAt", nil, {
+		{ "fast", c.t("menu.peek.fast") },
+		{ "normal", c.t("menu.at.normal") },
+		{ "slow", c.t("menu.peek.slow") },
+	}, off)
 end
 
 function FILL.prof(c, page)
@@ -291,12 +308,12 @@ function FILL.prof(c, page)
 	heading(c, page, "shown", c.t("menu.shown"))
 	local card = cards(c, page, "all")
 	for _, profile in m.profiles do
-		local hint = counted(c, "menu.chats", profile.chats)
+		local hint = c.t("menu.chats", { n = profile.chats })
 		local acct = accounts[profile.acct or ""]
 		if acct then
 			hint ..= " · " .. acct.name
 			if acct.pct then
-				hint ..= " " .. c.t("shell.percent", { n = acct.pct })
+				hint ..= " " .. c.pct(acct.pct)
 			end
 		end
 		local one = row(c, card, profile.id, profile.id, hint)
@@ -308,10 +325,10 @@ function FILL.prof(c, page)
 end
 
 function FILL.keys(c, page)
-	local function chords(key: string, list, prefix: string)
+	local function chords(key: string, list, name)
 		local card = cards(c, page, key)
 		for i, entry in list do
-			local node = row(c, card, tostring(i), c.t(prefix .. entry[1]))
+			local node = row(c, card, tostring(i), name(entry[1]))
 			local chosen = c.m.keys and c.m.keys[entry[3]]
 			c.k.el(node, "keys", "span", {
 				class = "oc-kbd",
@@ -319,11 +336,18 @@ function FILL.keys(c, page)
 			})
 		end
 	end
-	chords("ours", OURS, "menu.key.")
+	chords("ours", OURS, c.t)
+	local digits = c.t("menu.key.go")
+	local node = row(c, cards(c, page, "digits"), "digits", digits, c.t("menu.key.go.text"))
+	c.k.switch(node, "switch", { ["aria-label"] = digits }, c.m.keys ~= nil and c.m.keys.go ~= nil, function(_, on)
+		c.act("digits", if on then 1 else 0)
+	end)
 	heading(c, page, "inList", c.t("menu.inList"))
-	chords("list", IN_LIST, "menu.key.")
+	chords("list", IN_LIST, c.t)
 	heading(c, page, "inTern", c.t("menu.inTern"))
-	chords("tern", IN_TERN, "")
+	chords("tern", IN_TERN, function(id: string): string
+		return c.m.words.labels[id] or id
+	end)
 	button(
 		c,
 		cards(c, page, "change"),
@@ -352,7 +376,7 @@ function FILL.link(c, page)
 	end
 	linked("theme", if tern.theme then named(tern.theme) else "–")
 	linked("font", (tern.font or "–") .. (if tern.size then ", " .. tern.size else ""))
-	linked("lang", LANGUAGES[m.lang] or m.lang)
+	linked("lang", c.t("lang"))
 	linked("motion", c.t(if m.motion then "menu.motion.on" else "menu.motion.off"))
 	linked("width", if tern.width then tern.width .. " px" else "–")
 	linked("tabs", "Tern", c.t("menu.link.tabs.text"))
@@ -387,7 +411,7 @@ local function nav(c, box, page: string): string
 		class = "oc-pf-tabs",
 		role = "tablist",
 		["aria-orientation"] = "vertical",
-		["aria-label"] = c.t("menu.settings"),
+		["aria-label"] = c.t("list.settings"),
 		keys = NAV_KEYS,
 		on = {
 			shortcut = function(ui, ev)
@@ -444,7 +468,7 @@ function settings.render(c, root)
 			c.set({ page = c.NIL })
 		end
 	end
-	local props = { class = "oc-pf", role = "dialog", ["aria-label"] = c.t("menu.settings") }
+	local props = { class = "oc-pf", role = "dialog", ["aria-label"] = c.t("list.settings") }
 	dialog.modal(c, root, "settings", props, close, function(box)
 		local focus = nav(c, box, page)
 		-- Keyed by page, so each one starts at its top.

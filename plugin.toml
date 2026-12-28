@@ -6,10 +6,6 @@ description = "omp chats by project in Tern's side column: live status, pins, li
 window = "window.luau"
 styles = ["styles/chrome.css"]
 
-[l10n.tr]
-name = "Yan"
-description = "omp sohbetleri Tern'in yan sütununda, projelere göre: canlı durum, sabitler, limitler ve efektler."
-
 [ui.sidebar]
 entry = "ui/main.luau"
 modules = [
@@ -20,10 +16,8 @@ modules = [
 	"ui/settings.luau",
 	"ui/dialog.luau",
 	"ui/fx.luau",
+	"ui/peek.luau",
 	"ui/art.luau",
 	"ui/icons.luau",
-	"ui/text_shell.luau",
-	"ui/text_list.luau",
-	"ui/text_menu.luau",
 ]
-styles = ["styles/base.css", "styles/list.css", "styles/foot.css", "styles/menu.css", "styles/fx.css"]
+styles = ["styles/base.css", "styles/list.css", "styles/foot.css", "styles/menu.css", "styles/fx.css", "styles/peek.css"]

@@ -24,10 +24,6 @@ function dialog.modal(c, root, key: string, props, close: () -> (), fill)
 	end
 end
 
-local function counted(c, key: string, n: number): string
-	return c.t(if n == 1 then key .. ".one" else key, { n = n })
-end
-
 local KINDS = {
 	close = function(c, chat)
 		if chat and chat.st ~= "closed" then
@@ -45,9 +41,9 @@ local KINDS = {
 		local n = c.m.frozen
 		if n > 0 then
 			return {
-				title = counted(c, "menu.ask.frozen", n),
-				text = counted(c, "menu.ask.frozen.text", n),
-				go = counted(c, "menu.ask.frozen.go", n),
+				title = c.t("menu.ask.frozen", { n = n }),
+				text = c.t("menu.ask.frozen.text", { n = n }),
+				go = c.t("menu.ask.frozen.go"),
 				bad = true,
 				action = "closeFrozen",
 			}

@@ -9,14 +9,17 @@ const SAVE_EVERY = 5 * 60_000;
 const CHUNK = 1 << 20;
 const TAIL = 1 << 16;
 const HEAD = 1 << 12;
+/** How much of a transcript's end the hover card is read from; the second size only when the first holds no answer. */
+const PEEKS = [1 << 20, 1 << 23];
 const EXT = ".jsonl";
-const CACHE_VERSION = 4;
+const CACHE_VERSION = 5;
 
 const TYPE = /^\{"type":"(\w+)"/;
 const ROLE = /"message":\{"role":"(\w+)"/;
 const USEFUL = new Set(["session", "title_change", "message", "model_usage"]);
 
 const textOf = (value) => (typeof value === "string" ? value : undefined);
+const countOf = (value) => (Number.isFinite(value) && value > 0 ? value : undefined);
 
 /** `default` plus every named profile that has an agent folder. */
 export function profileRoots(ompHome) {
@@ -149,12 +152,66 @@ function take(record, track, cutoff, since) {
 			return;
 	}
 	const cost = billed.usage?.cost?.total;
-	if (cost > 0 && at >= cutoff && at >= Math.max(since, track.since)) {
+	if (!(cost > 0 && at >= Math.max(since, track.since))) return;
+	if (track.cost !== null) track.cost += cost;
+	if (at >= cutoff) {
 		const entry = { at, provider: billed.provider, cost };
 		// omp's own small calls (titles, stop checks) cost money but do not show which provider the chat runs on.
 		if (record.type === "model_usage") entry.background = true;
 		track.spend.push(entry);
 	}
+}
+
+/** How far the plan of a todo record is; undefined for one without tasks. */
+function tasksOf(phases) {
+	const tasks = phases
+		.flatMap((phase) => phase?.tasks ?? [])
+		.filter((task) => task && task.status !== "abandoned");
+	if (tasks.length === 0) return undefined;
+	return {
+		done: tasks.filter((task) => task.status === "completed").length,
+		total: tasks.length,
+		now: textOf(tasks.find((task) => task.status === "in_progress")?.content),
+	};
+}
+
+function notice(line, seen) {
+	const start = line.toString("latin1", 0, 512);
+	const type = TYPE.exec(start)?.[1];
+	if (type === "compaction") seen.used = countOf(parseJson(line.toString())?.tokensAfter) ?? seen.used;
+	if (type !== "message") return;
+	const role = ROLE.exec(start)?.[1];
+	if (role === "toolResult" && start.includes('"toolName":"todo"')) {
+		const phases = parseJson(line.toString())?.message?.details?.phases;
+		if (Array.isArray(phases)) seen.tasks = tasksOf(phases);
+	}
+	if (role !== "user" && role !== "assistant") return;
+	const { timestamp, message } = parseJson(line.toString()) ?? {};
+	if (role === "user") {
+		// What the user adds while omp works does not start a new turn.
+		if (message && !message.steering) seen.turnAt = Date.parse(timestamp);
+		return;
+	}
+	const blocks = Array.isArray(message?.content) ? message.content : [];
+	const says = blocks.map((block) => (block?.type === "text" ? block.text : "")).join("\n").trim();
+	if (says) seen.says = says;
+	seen.provider = textOf(message?.provider) ?? seen.provider;
+	seen.model = textOf(message?.model) ?? seen.model;
+	seen.effort = textOf(message?.requestControls?.effort?.topLevel);
+	seen.used = countOf(message?.usage?.totalTokens) ?? seen.used;
+}
+
+/** What the end of a transcript tells about its chat: last answer, model, tokens in use, start of the turn and tasks. */
+export function readPeek(file) {
+	return withFile(file, async (handle) => {
+		const { size } = await handle.stat();
+		for (const span of PEEKS) {
+			const start = Math.max(0, size - span);
+			const seen = {};
+			await eachLine(handle, start, size, (line) => notice(line, seen));
+			if (start === 0 || span === PEEKS.at(-1) || (seen.says && seen.turnAt)) return seen;
+		}
+	});
 }
 
 /** Title slot and session header; null when the file does not start with them or the header names no chat or folder. */
@@ -190,11 +247,13 @@ function readHead(file, size) {
 /**
  * Reads what a transcript gained since `track` and returns the new track. `track` itself stays as it is,
  * so a read that fails half way counts nothing twice.
- * A file first met after `cutoff` has no spending to report: only its tail is read, for the last message,
- * and not even that when it was last written before `knownAt`.
+ * A file last written before `cutoff` has no spending to report: only its tail is read, for the last message,
+ * and not even that when it was last written before `knownAt`. What it cost in all stays unknown (null) until it is
+ * read as a `whole`, or written again.
  */
-async function advance(file, track, stats, { cutoff, since, knownAt }) {
-	const restart = !track || track.ino !== stats.ino || stats.size < track.size;
+async function advance(file, track, stats, { cutoff, since, knownAt, whole }) {
+	const restart = !track || track.cost === null || track.ino !== stats.ino || stats.size < track.size;
+	const cold = restart && !whole && stats.mtimeMs < cutoff;
 	const next = {
 		ino: stats.ino,
 		size: stats.size,
@@ -203,9 +262,9 @@ async function advance(file, track, stats, { cutoff, since, knownAt }) {
 		lastAt: restart ? 0 : track.lastAt,
 		title: restart ? null : track.title,
 		since: restart ? 0 : track.since,
+		cost: cold ? null : restart ? 0 : track.cost,
 		spend: [],
 	};
-	const cold = restart && stats.mtimeMs < cutoff;
 	if (cold && stats.mtimeMs <= knownAt) {
 		next.offset = stats.size;
 		return next;
@@ -264,11 +323,12 @@ async function readSubagents(chat, cutoff) {
 		}),
 	);
 	let changed = false;
+	const whole = chat.main.cost !== null;
 	for (const { file, stats } of found) {
-		const name = relative(dir, file);
-		if (!stats || !differs(chat.subs[name], stats)) continue;
+		const name = relative(dir, file), known = chat.subs[name];
+		if (!stats || !(differs(known, stats) || (whole && known.cost === null))) continue;
 		const track = await attempt(() =>
-			advance(file, chat.subs[name], stats, { cutoff, since: chat.since, knownAt: chat.main.lastAt }),
+			advance(file, known, stats, { cutoff, since: chat.since, knownAt: chat.main.lastAt, whole }),
 		);
 		if (!track) continue;
 		chat.subs[name] = track;
@@ -391,11 +451,12 @@ export class SessionIndex {
 			title: chat.title,
 			lastAt: Math.max(...tracks.map((track) => track.lastAt)) || Math.round(chat.main.mtime),
 			spend: tracks.flatMap((track) => track.spend),
+			cost: chat.main.cost === null ? undefined : tracks.reduce((sum, track) => sum + (track.cost ?? 0), 0),
 		};
 		const old = this.sessions.get(chat.id);
 		if (
 			old &&
-			["file", "prof", "cwd", "title", "lastAt"].every((key) => old[key] === session[key]) &&
+			["file", "prof", "cwd", "title", "lastAt", "cost"].every((key) => old[key] === session[key]) &&
 			old.spend.length === session.spend.length &&
 			old.spend.every((entry, index) => entry === session.spend[index])
 		) {

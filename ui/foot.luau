@@ -9,20 +9,7 @@ function foot.toggleBell(c)
 	c.set({ bell = not c.s.bell, find = false, q = "" })
 end
 
-local function percent(c, n: number): string
-	return c.t("shell.percent", { n = n })
-end
-
 -- Two units at most: "2h 10m".
-local function span(c, minutes: number): string
-	minutes = math.max(minutes, 1)
-	if minutes < 60 then
-		return c.time(minutes)
-	end
-	local rest = minutes % (if minutes >= 10080 then 10080 elseif minutes >= 1440 then 1440 else 60)
-	return if rest >= 1 then c.time(minutes) .. " " .. c.time(rest) else c.time(minutes)
-end
-
 local function current(m)
 	for _, acct in m.accounts do
 		if acct.id == m.acct then
@@ -36,18 +23,20 @@ local function facts(c, acct): { string }
 	if not acct then
 		return { c.t("shell.noLimit") }
 	elseif not acct.pct then
-		return { c.t("shell.seen", { time = c.time(math.max(acct.seen, 1)) }) }
+		return { c.t("menu.seen", { time = c.time(math.max(acct.seen, 1)) }) }
 	end
-	local use = c.t("shell." .. acct.kind) .. " " .. percent(c, acct.pct)
+	local use = c.t(if acct.kind == "5h" then "menu.5h" else "shell." .. acct.kind) .. " " .. c.pct(acct.pct)
 	if acct.week and acct.kind ~= "week" then
-		use ..= " · " .. c.t("shell.week") .. " " .. percent(c, acct.week)
+		use ..= " · " .. c.t("shell.week") .. " " .. c.pct(acct.week)
 	end
 	local lines = { use }
 	if acct.reset then
-		table.insert(lines, c.t("shell.resets", { time = span(c, acct.reset) }))
+		table.insert(lines, c.t("shell.resets", { time = c.span(acct.reset) }))
 	end
 	if acct.eta then
-		table.insert(lines, c.t("shell.full", { time = span(c, acct.eta) }))
+		table.insert(lines, c.t("shell.full", { time = c.span(acct.eta) }))
+	elseif acct.unused then
+		table.insert(lines, c.t("menu.unused", { p = c.pct(acct.unused) }))
 	end
 	return lines
 end
@@ -96,7 +85,7 @@ function foot.render(c, parent)
 		["aria-label"] = c.t("shell.account")
 			.. ": "
 			.. m.profile
-			.. (if pct then " " .. percent(c, pct) else ""),
+			.. (if pct then " " .. c.pct(pct) else ""),
 		on = {
 			click = function()
 				local menu = c.s.menu
@@ -106,7 +95,7 @@ function foot.render(c, parent)
 	})
 	k.el(who, "name", "span", { class = "oc-who-nm", text = m.profile })
 	if pct then
-		k.el(who, "pct", "span", { class = if level == 2 then "oc-who-pc oc-hi" else "oc-who-pc", text = percent(c, pct) })
+		k.el(who, "pct", "span", { class = if level == 2 then "oc-who-pc oc-hi" else "oc-who-pc", text = c.pct(pct) })
 	end
 	c.icon(who, "more", "chevrons-up-down")
 
@@ -132,7 +121,7 @@ function foot.render(c, parent)
 		type = "button",
 		class = class,
 		title = label,
-		["aria-label"] = if count > 0 then label .. ", " .. count else label,
+		["aria-label"] = if count > 0 then label .. ", " .. c.num(count) else label,
 		["aria-pressed"] = tostring(s.bell),
 		on = {
 			click = function()
@@ -145,7 +134,7 @@ function foot.render(c, parent)
 	})
 	c.icon(bell, "icon", "bell")
 	if count > 0 then
-		k.el(bell, "count", "span", { class = "oc-badge", text = count })
+		k.el(bell, "count", "span", { class = "oc-badge", text = c.num(count) })
 	end
 end
 

@@ -9,6 +9,8 @@ const HEARTBEAT_MS = 30_000;
 const TEXT_MAX = 200;
 const MASK_MAX = 2000;
 const LABEL_MAX = 60;
+/** Shorter waits before a retry are not worth telling. */
+const WAIT_MIN = 60_000;
 
 /** Emails and account ids that providers quote in their error messages. */
 const PRIVATE =
@@ -84,7 +86,7 @@ function start(text: string): string {
 }
 
 /** One line for the sidebar, without secrets and at most `max` characters long. */
-function oneLine(text: string, max: number): string {
+export function oneLine(text: string, max: number): string {
   return cut(start(text).replace(SECRET, "…"), max);
 }
 
@@ -112,7 +114,22 @@ function questionText(args: unknown): string {
     /<p\b[^>]*>([\s\S]*?)(?=<\/?(?:p|div|fieldset|form|h[1-6]|input|label|ol|pre|select|table|textarea|ul)\b|$)/i.exec(
       html,
     )?.[1] ?? "";
-  return plainText(legend) || plainText(paragraph) || plainText(html) || "Waiting for input";
+  return plainText(legend) || plainText(paragraph) || plainText(html);
+}
+
+/** The core's id of a folder; must match `projectId` in core/sessions.mjs, which is not installed next to this file. */
+function projectId(cwd: string): string {
+  return cwd
+    .replaceAll("/", "\\")
+    .replace(/(?<=[^\\:])\\+$/, "")
+    .toLowerCase();
+}
+
+/** What omp calls the providers of accounts, for the list of limits. */
+async function nameProviders(path: string): Promise<void> {
+  const { getOAuthProviders } = await import("@oh-my-pi/pi-ai");
+  const text = JSON.stringify(Object.fromEntries(getOAuthProviders().map(({ id, name }) => [id, name])));
+  if ((await readFile(path, "utf8").catch(() => "")) !== text) await replaceFile(path, text);
 }
 
 async function replaceFile(path: string, text: string): Promise<void> {
@@ -143,7 +160,28 @@ export default function yanBridge(pi: ExtensionAPI): void {
   let written: string | undefined;
   let writtenAt = 0;
   let renaming = false;
+
+  /** When omp goes on by itself after a limit. */
+  let until: number | undefined;
+  /** Length of that whole wait in ms. */
+  let waits = 0;
+  /** The chat stands at a usage limit: its last turn ended there, or the sidebar ended its wait. */
+  let limited = false;
+  let isLimit: (failure: { errorId?: number; errorMessage?: string }) => boolean = () => false;
+  /** The user has just turned it on for this stopped chat, which goes on as soon as omp is idle. */
+  let owed = false;
+  /** omp has just begun a wait, whose setting may have been turned off meanwhile. */
+  let begun = false;
+  /** The chat with its folder, and the sidebar's choices, that omp has. */
+  let applied: { where: string; text: string } | undefined;
+  /** The sidebar's choice covers omp's own setting. */
+  let covered = false;
   let queue: Promise<void> = Promise.resolve();
+
+  // Not a static import: an omp without this module would refuse the whole extension.
+  import("@oh-my-pi/pi-ai/error").then(({ Flag, is, isUsageLimit }) => {
+    isLimit = ({ errorId, errorMessage }) => (errorId === undefined ? isUsageLimit(errorMessage) : is(errorId, Flag.UsageLimit));
+  }, () => {});
 
   /** Runs file work in order; a failed write is due again at the next poll. */
   function enqueue(work: () => Promise<void>): void {
@@ -154,7 +192,8 @@ export default function yanBridge(pi: ExtensionAPI): void {
 
   function reset(): void {
     running = false;
-    err = done = review = undefined;
+    err = done = review = until = undefined;
+    limited = owed = begun = false;
     tools.clear();
     inline.clear();
   }
@@ -180,26 +219,38 @@ export default function yanBridge(pi: ExtensionAPI): void {
     const file = ctx.sessionManager.getSessionFile();
     if (!id || !file) return;
 
-    let subs = 0;
+    /** The running subagents by name. */
+    const who: string[] = [];
     const bg: { id: string; label: string }[] = [];
     for (const job of ctx.getAsyncJobSnapshot()?.running ?? []) {
-      if (job.type === "task") subs += 1;
+      if (job.type === "task") who.push(cut(job.agentId ?? job.id, LABEL_MAX));
       else if (job.type === "bash") bg.push({ id: job.id, label: oneLine(job.command ?? job.label, LABEL_MAX) });
     }
-    for (const call of inline.values()) if (tools.has(call)) subs += 1;
+    for (const [agent, call] of inline) if (tools.has(call)) who.push(cut(agent, LABEL_MAX));
+    const subs = who.length;
+
+    const use = ctx.getContextUsage?.();
+    const max = use?.contextWindow ?? 0;
+    // In steps of 1%, so that a growing chat is not written out every second.
+    const mem = max > 0 ? { used: Math.round((Math.round(((use?.tokens ?? 0) / max) * 100) * max) / 100), max } : undefined;
 
     const ask = openQuestion(ctx);
     const state = {
       v: 1,
       id,
       file,
+      cwd: ctx.sessionManager.getCwd(),
       pid: process.pid,
       turn: ask !== undefined ? "waiting" : running || subs > 0 ? "working" : "idle",
       ask,
+      plan: (review !== undefined && ask === review.title) || undefined,
       subs,
+      who,
+      mem,
       bg,
       err,
       done,
+      until,
       title: cut(pi.getSessionName() ?? "", TEXT_MAX) || undefined,
     };
     const text = JSON.stringify(state);
@@ -248,9 +299,48 @@ export default function yanBridge(pi: ExtensionAPI): void {
     }
   }
 
+  /** Passes on whether this chat waits for its limit: omp's own `retry.waitForUsageReset`, for this process only. */
+  async function applyResume(): Promise<void> {
+    const text = await readFile(join(dir, "resume.json"), "utf8");
+    const { lookup } = await import("@oh-my-pi/pi-coding-agent/config/registry");
+    const setting = lookup("retry.waitForUsageReset");
+    if (!omp || !id || !setting) return;
+    const { settings } = pi.pi;
+    // The context's own `cwd` stays what it was at the start; a chat can move to another folder.
+    const folder = projectId(omp.sessionManager.getCwd());
+    const where = `${id} ${folder}`;
+    let ended = begun;
+    begun = false;
+    if (where !== applied?.where || text !== applied.text) {
+      const { on, own } = JSON.parse(text);
+      const moved = applied !== undefined && where !== applied.where;
+      applied = { where, text };
+      const wait: boolean | undefined = own[id] ?? own[folder] ?? (on || undefined);
+      const before = setting.get(settings);
+      if (wait !== undefined) setting.override(settings, wait);
+      else if (covered) setting.clearOverride(settings);
+      covered = wait !== undefined;
+      const after = setting.get(settings);
+      if (before && !after) ended = true;
+      // Only the user's own choice makes a stopped chat go on, never a move to another folder.
+      if (before !== after) owed = after && limited && !moved;
+    }
+    // Up to this ceiling omp waits without the setting too; 0 means that it has none.
+    const ceiling = lookup("retry.maxDelayMs")?.get(settings);
+    if (ended && !setting.get(settings) && until && ceiling && waits > ceiling) {
+      limited = true;
+      omp.abort();
+    } else if (owed && omp.isIdle()) {
+      // omp meets the limit once more and waits this time.
+      limited = owed = false;
+      pi.sendUserMessage("Continue.");
+    }
+  }
+
   function poll(): void {
     update();
     void applyRename();
+    applyResume().catch(() => {});
   }
 
   pi.on("session_start", (_event, ctx) => {
@@ -270,6 +360,8 @@ export default function yanBridge(pi: ExtensionAPI): void {
         ctx.clearTimer(timer);
         unsubscribe();
       };
+      // Without the names the list shows the providers' ids.
+      nameProviders(join(dir, "providers.json")).catch(() => {});
     }
     update(() => {
       running = !ctx.isIdle();
@@ -298,7 +390,8 @@ export default function yanBridge(pi: ExtensionAPI): void {
   pi.on("agent_start", () =>
     update(() => {
       running = true;
-      err = done = undefined;
+      limited = owed = false;
+      err = done = until = undefined;
       tools.clear();
       inline.clear();
     }),
@@ -309,18 +402,32 @@ export default function yanBridge(pi: ExtensionAPI): void {
     if (event.willContinue && !event.awaitingAsyncWork) return;
     update(() => {
       running = false;
-      err = done = undefined;
+      err = done = until = undefined;
       tools.clear();
       const last = event.messages.findLast(message => message.role === "assistant");
       if (!last || last.stopReason === "aborted") return;
       if (last.stopReason === "error") {
-        err = oneLine(start(last.errorMessage ?? "").replace(PRIVATE, "…"), TEXT_MAX) || "Error";
+        limited = isLimit(last);
+        err = oneLine(start(last.errorMessage ?? "").replace(PRIVATE, "…"), TEXT_MAX);
         return;
       }
       const answer = last.content.map(block => (block.type === "text" ? block.text : "")).join("\n");
       done = oneLine(/\S.*/.exec(answer)?.[0] ?? "", TEXT_MAX) || undefined;
     });
   });
+
+  pi.on("auto_retry_start", event =>
+    update(() => {
+      waits = event.delayMs;
+      until = waits >= WAIT_MIN && isLimit(event) ? Date.now() + waits : undefined;
+      begun = until !== undefined;
+    }),
+  );
+  pi.on("auto_retry_end", () =>
+    update(() => {
+      until = undefined;
+    }),
+  );
 
   pi.on("tool_execution_start", event =>
     update(() => {
@@ -335,7 +442,7 @@ export default function yanBridge(pi: ExtensionAPI): void {
 
   pi.on("plan_review_requested", event =>
     update(() => {
-      review = { id: event.reviewId, title: oneLine(`Plan review: ${event.title}`, TEXT_MAX) };
+      review = { id: event.reviewId, title: oneLine(event.title, TEXT_MAX) };
     }),
   );
   pi.on("plan_review_resolved", event =>

@@ -1,4 +1,4 @@
-import { chatOfFile, openChats, say, survey, tabOrder } from "./model.mjs";
+import { chatOfFile, numbered, openChats, survey, tabOrder } from "./model.mjs";
 import { isOption, OPTS } from "./store.mjs";
 
 const MINUTE = 60_000;
@@ -34,7 +34,8 @@ const put = (state, key, id, value) => {
 const flag = (state, key, id, on) => put(state, key, id, on ? true : undefined);
 const peek = (state, patch) => ({ ...state, view: { ...state.view, ...patch } });
 const overlay = (state, tab, patch, now) => peek(state, { tabs: { ...state.view.tabs, [tab]: { ...state.view.tabs[tab], ...patch, at: now } } });
-const toast = (level, text, sub) => (sub ? { op: "toast", level, text, sub } : { op: "toast", level, text });
+/** The window words it: `key` names a message of the catalogs, `args` fills it. */
+const toast = (key, args, level = "info") => ({ op: "toast", level, key, args });
 const look = (state, ctx) => survey({ ...ctx, state });
 /** Where a row lives: a split tab can hold several chats, so the pane goes along when it is known. */
 const spot = ({ tab, pane }) => (pane === undefined ? { tab } : { tab, pane });
@@ -67,13 +68,13 @@ function arranged(before, after, ctx) {
   return { state: after, effects: tabs.every((id, i) => id === was[i]) ? [] : [{ op: "arrange", tabs }] };
 }
 
-function resume(state, row, ctx, text) {
+function resume(state, row, ctx, said = toast("continues", { profile: row.prof })) {
   const opening = state.view.opening[row.id];
   if (opening && !opening.tab) return { state };
   const seq = state.view.seq + 1, asks = { ...state.view.asks, [seq]: { open: row.id } };
   return {
     state: peek(state, { seq, asks, opening: { ...state.view.opening, [row.id]: { at: ctx.now } } }),
-    effects: [{ op: "open", id: seq, argv: omp(row.prof, "--resume", row.file), cwd: row.cwd, title: row.title }, toast("info", text)],
+    effects: [{ op: "open", id: seq, argv: omp(row.prof, "--resume", row.file), cwd: row.cwd, title: row.title }, said],
   };
 }
 
@@ -83,9 +84,14 @@ const ACTIONS = {
     if (!row) return;
     const next = row.nap ? put(state, "snooze", id) : state;
     if (row.open) return { state: next, effects: [{ op: "focusTab", ...spot(row) }] };
-    if (row.elsewhere) return { state: next, effects: [elsewhereToast(ctx)] };
+    if (row.elsewhere) return { state: next, effects: [toast("elsewhere")] };
     if (row.kind === "missing") return ACTIONS.folder(next, [id], ctx);
-    return resume(next, row, ctx, say(ctx.lang, `${row.prof} profiliyle yeni sekmede devam ediyor`, `Continues in a new tab with ${row.prof}`));
+    return resume(next, row, ctx);
+  },
+
+  go(state, [n], ctx) {
+    const row = numbered(look(state, ctx), state)[n - 1];
+    if (row) return ACTIONS.open(state, [row.id], ctx);
   },
 
   new(state, [pid, prof], ctx) {
@@ -94,13 +100,12 @@ const ACTIONS = {
     const profile = prof || view.profile;
     if (project === undefined || !ctx.profiles.some((p) => p.id === profile)) return;
     const next = project ? flag(flag(state, "folds", pid, true), "shut", "proj", false) : flag(state, "shut", "loose", false);
-    const where = project?.name ?? say(ctx.lang, "Projesiz", "No project");
     const seq = state.view.seq + 1;
     return {
       state: peek(next, { seq, asks: { ...state.view.asks, [seq]: { fresh: true } } }),
       effects: [
-        { op: "open", id: seq, argv: omp(profile), cwd: project?.path ?? ctx.home, title: say(ctx.lang, "Yeni sohbet", "New chat") },
-        toast("info", say(ctx.lang, `${where} · ${profile} profiliyle açıldı`, `${where} · opened with ${profile}`)),
+        { op: "open", id: seq, argv: omp(profile), cwd: project?.path ?? ctx.home },
+        toast("opened", { project: project?.name, profile }),
       ],
     };
   },
@@ -133,8 +138,7 @@ const ACTIONS = {
     const row = look(state, ctx).rows.get(id);
     if (!row?.open) return;
     const locked = on === "1";
-    const text = locked ? say(ctx.lang, "Oturum kilitlendi", "Session locked") : say(ctx.lang, "Kilit açıldı", "Session unlocked");
-    return { state: overlay(state, row.tab, { locked }, ctx.now), effects: [{ op: "lockTab", tab: row.tab, on: locked }, toast("info", text)] };
+    return { state: overlay(state, row.tab, { locked }, ctx.now), effects: [{ op: "lockTab", tab: row.tab, on: locked }, toast(locked ? "session_locked" : "session_unlocked")] };
   },
 
   copyLink(state, [id], ctx) {
@@ -145,7 +149,7 @@ const ACTIONS = {
   copyPath(state, [id], ctx) {
     const view = look(state, ctx);
     const text = view.rows.get(id)?.cwd ?? view.projects.find((p) => p.id === id)?.path;
-    if (text) return { effects: [{ op: "copy", text }, toast("info", say(ctx.lang, "Klasör yolu kopyalandı", "Folder path copied"))] };
+    if (text) return { effects: [{ op: "copy", text }, toast("path_copied")] };
   },
 
   tab(state, [id, command], ctx) {
@@ -172,12 +176,12 @@ const ACTIONS = {
 
   hide(state, [id], ctx) {
     if (!look(state, ctx).rows.has(id)) return;
-    return { state: put(state, "hide", id, true), effects: [hiddenToast(ctx)] };
+    return { state: put(state, "hide", id, true), effects: [toast("hidden")] };
   },
 
   hideProject(state, [pid], ctx) {
     if (!look(state, ctx).projects.some((p) => p.id === pid)) return;
-    return { state: put(state, "hideProjects", pid, true), effects: [hiddenToast(ctx)] };
+    return { state: put(state, "hideProjects", pid, true), effects: [toast("hidden")] };
   },
 
   unhideAll: (state) => ({ state: { ...state, hide: {}, hideProjects: {} } }),
@@ -190,6 +194,13 @@ const ACTIONS = {
     const nap = { until: minutes === -1 ? "reply" : ctx.now + minutes * MINUTE };
     if (row.st === "wait") nap.held = true;
     return { state: flag(put(state, "snooze", id, nap), "folds", "#snoozed", true) };
+  },
+
+  /** Whether a chat or project goes on after a limit; anything but 1 and 0 leaves it to its project or the setting. */
+  resumes(state, [id, raw], ctx) {
+    const view = look(state, ctx);
+    if (!view.rows.has(id) && !view.projects.some((p) => p.id === id)) return;
+    return { state: put(state, "resumes", id, { 1: true, 0: false }[raw]) };
   },
 
   fold: (state, [key, open]) => ({ state: flag(state, "folds", key, open === "1") }),
@@ -250,7 +261,7 @@ const ACTIONS = {
   next(state, _, ctx) {
     const view = look(state, ctx);
     const waiting = view.attention[0].rows;
-    if (!waiting.length) return { effects: [toast("info", say(ctx.lang, "Cevap bekleyen sohbet yok", "No chat is waiting"))] };
+    if (!waiting.length) return { effects: [toast("none_waiting")] };
     const row = waiting[(waiting.indexOf(view.sel) + 1) % waiting.length];
     return { state: reveal(state, row), effects: [{ op: "focusTab", ...spot(row) }] };
   },
@@ -260,7 +271,7 @@ const ACTIONS = {
     const seq = state.view.seq + 1;
     return {
       state: peek(state, { seq, asks: { ...state.view.asks, [seq]: { folder: id } } }),
-      effects: [{ op: "pickFolder", id: seq, title: say(ctx.lang, "Sohbetin yeni klasörünü seç", "Choose the new folder for this chat"), start: ctx.home }],
+      effects: [{ op: "pickFolder", id: seq, start: ctx.home }],
     };
   },
 
@@ -273,13 +284,21 @@ const ACTIONS = {
     return { effects: [{ op: "autohide", on: on === "1" }] };
   },
 
+  digits(_, [on]) {
+    return { effects: [{ op: "digits", on: on === "1" }] };
+  },
+
+  /** omp itself shows its statistics page over the tab that `omp stats` runs in. On its usual port it would show the page of
+   *  any profile that is already open there; 0 takes a free one. */
+  spend(_, [profile], ctx) {
+    if (!ctx.profiles.some((p) => p.id === profile)) return;
+    return { effects: [{ op: "open", argv: omp(profile, "stats", "--port", "0"), cwd: ctx.home, label: "menu.spend" }] };
+  },
+
   cmd(_, [name]) {
     if (Object.hasOwn(COMMANDS, name)) return { effects: [{ op: "command", name: COMMANDS[name] }] };
   },
 };
-
-const elsewhereToast = (ctx) => toast("info", say(ctx.lang, "Bu sohbet başka bir pencerede ya da terminalde açık", "This chat is open in another window or terminal"));
-const hiddenToast = (ctx) => toast("info", say(ctx.lang, "Gizlendi. Ayarlar › Listeler geri getirir", "Hidden. Settings › Lists brings it back"));
 
 /**
  * One sidebar action `{a, v}`. `ctx` is the input of `buildModel`; its `state` is ignored in favor of the first argument.
@@ -296,7 +315,7 @@ export function onAnswer(state, { id, ok, value }, ctx) {
   if (!ask) return { state, effects: [] };
   const asks = { ...state.view.asks };
   delete asks[id];
-  const failed = ok ? [] : [toast("warn", say(ctx.lang, "Sekme açılamadı", "The tab did not open"))];
+  const failed = ok ? [] : [toast("tab_failed", undefined, "warn")];
   if (ask.fresh) return { state: peek(state, ok ? { asks, fresh: { ...state.view.fresh, [value]: true } } : { asks }), effects: failed };
   if (ask.open) {
     const opening = { ...state.view.opening };
@@ -309,11 +328,8 @@ export function onAnswer(state, { id, ok, value }, ctx) {
   const next = put(asked, "folders", chat, value);
   const row = look(next, ctx).rows.get(chat);
   if (!row || row.open || row.kind === "missing") return { state: next, effects: [] };
-  if (row.elsewhere) return { state: next, effects: [elsewhereToast(ctx)] };
-  const text = row.p
-    ? say(ctx.lang, `Sohbet ${row.pname} projesine taşındı`, `Chat moved to ${row.pname}`)
-    : say(ctx.lang, `${row.prof} profiliyle yeni sekmede devam ediyor`, `Continues in a new tab with ${row.prof}`);
-  const { state: opened, effects = [] } = resume(reveal(next, row), row, ctx, text);
+  if (row.elsewhere) return { state: next, effects: [toast("elsewhere")] };
+  const { state: opened, effects = [] } = resume(reveal(next, row), row, ctx, row.p ? toast("moved", { project: row.pname }) : undefined);
   return { state: opened, effects };
 }
 
@@ -416,14 +432,8 @@ export function adoptProjects(state, view) {
   return { ...state, folds, projects: [...fresh.map((p) => p.id), ...state.projects] };
 }
 
-function duration(minutes, lang) {
-  const [d, h, m] = lang === "tr" ? ["g", "sa", "dk"] : ["d", "h", "m"];
-  if (minutes >= 1440) return `${Math.floor(minutes / 1440)}${d} ${Math.floor((minutes % 1440) / 60)}${h}`;
-  return minutes >= 60 ? `${Math.floor(minutes / 60)}${h} ${minutes % 60}${m}` : `${minutes}${m}`;
-}
-
 /** The 90% warning, once per account and limit window. */
-export function warnings(state, { lang, limits }) {
+export function warnings(state, { limits }) {
   const effects = [];
   let next = state;
   if (!state.opts.warn) return { state, effects };
@@ -431,9 +441,7 @@ export function warnings(state, { lang, limits }) {
     const key = `${id} ${kind}`;
     if (stale || !(pct >= 90) || Math.abs((state.warned[key] ?? Number.NEGATIVE_INFINITY) - windowStart) < SAME_WINDOW) continue;
     next = put(next, "warned", key, windowStart);
-    const window = { "5h": ["5 saatlik", "5-hour"], week: ["haftalık", "weekly"], month: ["aylık", "monthly"] }[kind];
-    const left = reset == null ? undefined : say(lang, `${duration(reset, lang)} sonra sıfırlanır`, `Resets in ${duration(reset, lang)}`);
-    effects.push(toast("warn", say(lang, `${name}: ${window[0]} limitin %${pct} kadarı doldu`, `${name}: ${pct}% of the ${window[1]} limit is used`), left));
+    effects.push(toast(`limit.${kind}`, { name, pct, reset }, "warn"));
   }
   return { state: next, effects };
 }

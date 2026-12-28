@@ -11,13 +11,15 @@ export const OPTS = {
   limit: 5, chatSort: "recent", projSort: "manual",
   terms: true, gone: true, bg: true, confirm: true, wake: true, native: false,
   fxAll: true, fxState: true, fxColor: true, fire: true, fireProj: true, fireBy: "pace", fireAt: "normal",
-  ice: true, iceAt: "normal", warn: true,
+  ice: true, iceAt: "normal", warn: true, resume: false,
+  peek: true, peekMore: false, peekSays: true, peekFx: "full", peekAt: "normal",
 };
 
 const CHOICES = {
   tag: ["diff", "always", "off"], limit: [0, 3, 5, 10, -1],
   chatSort: ["recent", "az", "manual"], projSort: ["manual", "recent", "az"],
   fireBy: ["pace", "since"], fireAt: ["early", "normal", "late"], iceAt: ["early", "normal", "late"],
+  peekFx: ["full", "calm", "off"], peekAt: ["fast", "normal", "slow"],
 };
 
 export const isOption = (key, value) => Object.hasOwn(OPTS, key) && (CHOICES[key]?.includes(value) ?? typeof value === "boolean");
@@ -34,6 +36,7 @@ const blank = () => ({
   heights: {},       // section -> px
   hide: {},          // chat id -> true
   hideProjects: {},  // project id -> true
+  resumes: {},       // chat or project id -> whether it goes on after a limit, where it differs from the setting
   snooze: {},        // chat id -> {until: ms | "reply", held?: true when it was already waiting}
   names: {},         // chat id -> name omp has not taken over yet
   folders: {},       // chat id -> folder picked for a chat whose own folder is gone
@@ -59,6 +62,7 @@ function revive(raw) {
     if (key === "opts" || key === "profile") continue;
     if (Array.isArray(prefs[key]) ? Array.isArray(raw[key]) : isMap(raw[key])) prefs[key] = raw[key];
   }
+  prefs.resumes = Object.fromEntries(Object.entries(prefs.resumes).filter(([, on]) => typeof on === "boolean"));
   prefs.snooze = Object.fromEntries(Object.entries(prefs.snooze).filter(([, nap]) => isNap(nap)));
   if (typeof raw.profile === "string") prefs.profile = raw.profile;
   for (const [key, value] of Object.entries(raw.opts ?? {})) if (isOption(key, value)) prefs.opts[key] = value;
@@ -140,16 +144,18 @@ export class Store {
     if (dirty) this.#schedule(SAVE_DELAY);
   }
 
-  /** Takes over what another window saved. */
+  /** Takes over what another window saved; false while the file cannot be read. */
   sync() {
     try {
       this.#adopt();
+      return true;
     } catch {
       // Locked by someone right now: the next look or save reads it.
+      return false;
     }
   }
 
-  /** Saves pending changes now; used before exit. */
+  /** Saves pending changes now, or as soon as it can while another window holds the lock. */
   flush() {
     clearTimeout(this.#timer);
     this.#timer = null;
@@ -158,6 +164,7 @@ export class Store {
       if (this.#save()) return;
       pause(LOCK_RETRY);
     }
+    this.#schedule(LOCK_RETRY);
   }
 
   #schedule(delay) {

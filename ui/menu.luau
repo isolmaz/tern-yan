@@ -101,7 +101,11 @@ local function steer(ui, rows, ev)
 end
 
 -- `list` = { c, box, rows, slot, name? (of a submenu), subs, lines, first? }.
-local function item(list, key: string, icon: string?, label: string, opts)
+-- A row for a command this Tern does not have has no label and stays out.
+local function item(list, key: string, icon: string?, label: string?, opts)
+	if not label then
+		return
+	end
 	local c, k = list.c, list.c.k
 	local open = opts.sub ~= nil and c.s.menu.sub == opts.sub
 	local node = k.el(list.box, key, "button", {
@@ -214,20 +218,7 @@ local function swatches(list, chat, x: number)
 	table.insert(list.rows, cells)
 end
 
-local function percent(c, n: number): string
-	return c.t("shell.percent", { n = n })
-end
-
 -- Two units at most: "2h 10m".
-local function span(c, minutes: number): string
-	minutes = math.max(minutes, 1)
-	if minutes < 60 then
-		return c.time(minutes)
-	end
-	local rest = minutes % (if minutes >= 10080 then 10080 elseif minutes >= DAY then DAY else 60)
-	return if rest >= 1 then c.time(minutes) .. " " .. c.time(rest) else c.time(minutes)
-end
-
 -- One row per shown profile; with `current` they are a choice and that one is checked.
 local function profiles(list, current: string?, run: (id: string) -> () -> ())
 	local c = list.c
@@ -240,7 +231,7 @@ local function profiles(list, current: string?, run: (id: string) -> () -> ())
 			local acct = accounts[profile.acct or ""] or {}
 			item(list, "as-" .. profile.id, nil, profile.id, {
 				ring = acct,
-				hint = if acct.pct then percent(c, acct.pct) else nil,
+				hint = if acct.pct then c.pct(acct.pct) else nil,
 				checked = if current then profile.id == current else nil,
 				run = run(profile.id),
 			})
@@ -263,15 +254,17 @@ local function spoken(c, acct): string
 		table.insert(said, c.t("menu.seen", { time = c.time(math.max(acct.seen, 1)) }))
 		return table.concat(said, ", ")
 	end
-	table.insert(said, c.t("menu." .. acct.kind) .. " " .. percent(c, acct.pct))
+	table.insert(said, c.t("menu." .. acct.kind) .. " " .. c.pct(acct.pct))
 	if acct.week and acct.kind ~= "week" then
-		table.insert(said, c.t("menu.week") .. " " .. percent(c, acct.week))
+		table.insert(said, c.t("menu.week") .. " " .. c.pct(acct.week))
 	end
 	if acct.reset then
-		table.insert(said, c.t("menu.resets") .. " " .. span(c, acct.reset))
+		table.insert(said, c.t("menu.resets") .. " " .. c.span(acct.reset))
 	end
 	if acct.eta then
-		table.insert(said, c.t("menu.full", { time = span(c, acct.eta) }))
+		table.insert(said, c.t("menu.full", { time = c.span(acct.eta) }))
+	elseif acct.unused then
+		table.insert(said, c.t("menu.unused", { p = c.pct(acct.unused) }))
 	end
 	return table.concat(said, ", ")
 end
@@ -302,7 +295,7 @@ local function limits(list)
 		cell(name, "by", "oc-acct-s", table.concat(acct.profiles, ", "))
 		if acct.pct then
 			local use = if acct.level == 2 then "oc-num oc-hi" else "oc-num"
-			local full = percent(c, acct.pct)
+			local full = c.pct(acct.pct)
 			if acct.kind == "month" then
 				cell(row, "month", use .. " oc-two", c.t("menu.month") .. " " .. full)
 			elseif acct.kind == "week" then
@@ -310,13 +303,15 @@ local function limits(list)
 				cell(row, "week", use, full)
 			else
 				cell(row, "5h", use, full)
-				cell(row, "week", "oc-num", if acct.week then percent(c, acct.week) else "–")
+				cell(row, "week", "oc-num", if acct.week then c.pct(acct.week) else "–")
 			end
 			local reset = cell(row, "reset", "oc-num")
-			cell(reset, "in", "oc-acct-r", if acct.reset then span(c, acct.reset) else "–")
+			cell(reset, "in", "oc-acct-r", if acct.reset then c.span(acct.reset) else "–")
 			if acct.eta then
 				local class = if acct.level == 2 then "oc-acct-s oc-hi" else "oc-acct-s oc-warm"
-				cell(reset, "eta", class, c.t("menu.full", { time = span(c, acct.eta) }))
+				cell(reset, "eta", class, c.t("menu.full", { time = c.span(acct.eta) }))
+			elseif acct.unused then
+				cell(reset, "unused", "oc-acct-s", c.t("menu.unused", { p = c.pct(acct.unused) }))
 			end
 		else
 			cell(row, "seen", "oc-num oc-three", c.t("menu.seen", { time = c.time(math.max(acct.seen, 1)) }))
@@ -340,7 +335,7 @@ function KINDS.chat(list, s)
 	item(list, "rename", "pencil", c.t("menu.rename"), { hint = "F2", run = follow(c, { rename = id }) })
 	if open then
 		if not chat.term then
-			item(list, "link", "link", c.t("menu.link"), { hint = chord(c, "link"), run = pick(c, "copyLink", id) })
+			item(list, "link", "link", c.m.words.labels.copy_session_link, { hint = chord(c, "link"), run = pick(c, "copyLink", id) })
 		end
 		swatches(list, chat, s.x or WAVE_X)
 		line(list)
@@ -358,6 +353,7 @@ function KINDS.chat(list, s)
 		else
 			item(list, "snooze", "alarm-clock", c.t("menu.snooze"), { sub = "snooze" })
 		end
+		item(list, "resume", "hourglass", c.t("menu.resume"), { sub = "resume" })
 		if not open then
 			item(list, "path", "copy", c.t("menu.chatPath"), { run = pick(c, "copyPath", id) })
 		end
@@ -365,7 +361,7 @@ function KINDS.chat(list, s)
 	end
 	if open then
 		line(list)
-		item(list, "tab", "plus", c.t("menu.tab"), { hint = chord(c, "tab"), run = pick(c, "tab", id, "new") })
+		item(list, "tab", "plus", c.m.words.labels.new_tab, { hint = chord(c, "tab"), run = pick(c, "tab", id, "new") })
 		item(list, "move", "arrow-right", c.t("menu.move"), { sub = "move" })
 		if chat.locked then
 			item(list, "lock", "lock-open", c.t("menu.unlock"), { run = pick(c, "lock", id, 0) })
@@ -373,7 +369,7 @@ function KINDS.chat(list, s)
 			item(list, "lock", "lock", c.t("menu.lock"), { run = pick(c, "lock", id, 1) })
 		end
 		line(list)
-		item(list, "close", "x", c.t("menu.close"), {
+		item(list, "close", "x", c.m.words.labels.close_tab, {
 			hint = chord(c, "close"),
 			run = if chat.ask then follow(c, { dialog = { kind = "close", id = id } }) else pick(c, "close", id),
 		})
@@ -395,8 +391,9 @@ function KINDS.project(list, s)
 	local at = place(c.m, s.id) :: number
 	local project = all[at]
 	local id = project.id
-	item(list, "new", "plus", c.t("menu.new"), { hint = c.m.profile, run = pick(c, "new", id, "") })
+	item(list, "new", "plus", c.t("list.newChat"), { hint = c.m.profile, run = pick(c, "new", id, "") })
 	item(list, "with", "user", c.t("menu.with"), { sub = "with" })
+	item(list, "resume", "hourglass", c.t("menu.resume"), { sub = "resume" })
 	line(list)
 	item(list, "up", "arrow-up", c.t("menu.up"), {
 		hint = chord(c, "move", 1),
@@ -434,20 +431,28 @@ function KINDS.account(list)
 	defaults(list)
 	line(list)
 	if c.m.frozen > 0 then
-		item(list, "frozen", "snowflake", c.t("menu.frozen", { n = c.m.frozen }), {
+		item(list, "frozen", "snowflake", c.t("menu.frozen", { n = c.num(c.m.frozen) }), {
 			run = follow(c, { dialog = { kind = "closeFrozen" } }),
 		})
 	end
-	item(list, "settings", "sliders-horizontal", c.t("menu.settings"), {
+	local shown = 0
+	for _, profile in c.m.profiles do
+		shown += if profile.shown then 1 else 0
+	end
+	item(list, "spend", "chart-column", c.t("menu.spend"), {
+		sub = if shown > 1 then "spend" else nil,
+		run = pick(c, "spend", c.m.profile),
+	})
+	item(list, "settings", "sliders-horizontal", c.t("list.settings"), {
 		hint = chord(c, "settings"),
 		run = follow(c, { page = "look" }),
 	})
 	item(list, "tern", "settings", c.t("menu.tern"), { run = pick(c, "cmd", "settings") })
-	item(list, "theme", "palette", c.t("menu.theme"), { run = pick(c, "cmd", "theme") })
-	item(list, "host", "server", c.t("menu.host"), { run = pick(c, "cmd", "host") })
-	item(list, "updates", "download", c.t("menu.updates"), { run = pick(c, "cmd", "updates") })
-	item(list, "reload", "refresh-cw", c.t("menu.reload"), { run = pick(c, "cmd", "reload") })
-	item(list, "help", "circle-help", c.t("menu.help"), { run = pick(c, "cmd", "help") })
+	item(list, "theme", "palette", c.m.words.labels.theme, { run = pick(c, "cmd", "theme") })
+	item(list, "host", "server", c.m.words.labels.switch_host, { run = pick(c, "cmd", "host") })
+	item(list, "updates", "download", c.m.words.labels.check_for_updates, { run = pick(c, "cmd", "updates") })
+	item(list, "reload", "refresh-cw", c.m.words.labels.reload_plugins, { run = pick(c, "cmd", "reload") })
+	item(list, "help", "circle-help", c.m.words.labels.help, { run = pick(c, "cmd", "help") })
 end
 
 local SUBS = {
@@ -468,16 +473,28 @@ local SUBS = {
 			hint = chord(c, "move", 2),
 			run = pick(c, "tab", s.id, "move:down"),
 		})
-		item(list, "session", "layers", c.t("menu.session"), { run = pick(c, "tab", s.id, "move:session") })
-		item(list, "window", "square", c.t("menu.window"), { run = pick(c, "tab", s.id, "move:window") })
+		item(list, "session", "layers", c.m.words.labels.move_pane_to_session, { run = pick(c, "tab", s.id, "move:session") })
+		item(list, "window", "square", c.m.words.labels.move_tab_to_window, { run = pick(c, "tab", s.id, "move:window") })
 	end,
 	with = KINDS.plus,
+	spend = function(list)
+		profiles(list, nil, function(id)
+			return pick(list.c, "spend", id)
+		end)
+	end,
+	resume = function(list, s)
+		local c = list.c
+		local own = if s.kind == "chat" then c.m.chats[s.id].resume else c.m.projects[place(c.m, s.id) :: number].resume
+		item(list, "same", nil, c.t("menu.resume.same"), { checked = own == nil, run = pick(c, "resumes", s.id, "") })
+		item(list, "on", nil, c.t("menu.resume.on"), { checked = own == true, run = pick(c, "resumes", s.id, 1) })
+		item(list, "off", nil, c.t("menu.resume.off"), { checked = own == false, run = pick(c, "resumes", s.id, 0) })
+	end,
 }
 
 local function title(c, s): string?
 	if s.kind == "chat" then
 		local chat = c.m.chats[s.id]
-		return chat and (chat.title or c.t("menu.untitled"))
+		return chat and (chat.title or c.t("list.newChat"))
 	elseif s.kind == "project" then
 		local at = place(c.m, s.id)
 		return at and c.m.projects[at].name

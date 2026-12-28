@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, w
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { adoptProjects, onAnswer, onFinished, onLive, onShared, reduce, settle, warnings } from "../actions.mjs";
 import { buildModel, survey } from "../model.mjs";
 import { freshState, OPTS, Store } from "../store.mjs";
@@ -45,7 +46,7 @@ function world({ chats = [], terms = [], opts = {}, state = {}, kinds = {}, focu
 
 const run = (input, a, ...v) => reduce(input.state, { a, v }, input);
 const after = (input, state) => buildModel({ ...input, state });
-const toast = (text) => ({ op: "toast", level: "info", text });
+const toast = (key, args, level = "info") => ({ op: "toast", level, key, args });
 const unchanged = (input, a, ...v) => {
   const { state, effects } = run(input, a, ...v);
   assert.equal(state, input.state, `${a} keeps the state`);
@@ -58,11 +59,39 @@ test("open focuses an open chat and resumes a closed one once", () => {
   assert.deepEqual(run(input, "open", "tab:8").effects, [{ op: "focusTab", tab: 8 }]);
   const first = run(input, "open", "b");
   assert.deepEqual(first.effects, [
-    { op: "open", id: 1, argv: ["omp", "--profile", "work", "--resume", fileOf("b")], cwd: ORBIT, title: "b" }, toast("Continues in a new tab with work"),
+    { op: "open", id: 1, argv: ["omp", "--profile", "work", "--resume", fileOf("b")], cwd: ORBIT, title: "b" }, toast("continues", { profile: "work" }),
   ]);
   assert.deepEqual(reduce(first.state, { a: "open", v: ["b"] }, input).effects, [], "a double click opens one tab");
   assert.deepEqual(run(input, "open", "d").effects[0].argv, ["omp", "--resume", fileOf("d", "default")]);
   unchanged(input, "open", "unknown");
+});
+
+test("a digit counts the pins and then what is open, as the sidebar shows them", () => {
+  const input = world({
+    chats: [
+      { id: "closed", ago: 1 }, { id: "open", tab: 1, ago: 2 }, { id: "pin", ago: 9 }, { id: "pinned open", tab: 2, ago: 8 },
+      { id: "folded", tab: 3, cwd: ATLAS },
+    ],
+    terms: [{ id: 8, title: "sh" }],
+    state: { pins: ["pin", "pinned open"], folds: { [PID]: true } },
+  });
+  const tabsOf = (change) => {
+    const ctx = { ...input, state: { ...input.state, ...change } };
+    return [1, 2, 3, 4, 5].map((n) => run(ctx, "go", String(n)).effects[0]).map((effect) => effect?.tab ?? effect?.argv.at(-1));
+  };
+  assert.deepEqual(tabsOf({}), [fileOf("pin"), 2, 1, 8, undefined]);
+  assert.deepEqual(tabsOf({ folds: { [PID]: true, [ATLAS_ID]: true } }).toSorted(), [fileOf("pin"), 2, 1, 3, 8].toSorted());
+  assert.deepEqual(tabsOf({ shut: { pin: true } }), [1, 8, undefined, undefined, undefined]);
+  assert.deepEqual(tabsOf({ shut: { proj: true, loose: true } }), [fileOf("pin"), 2, undefined, undefined, undefined]);
+  unchanged(input, "go", "9");
+});
+
+test("a digit counts an open chat whose folder is gone only while that part is unfolded", () => {
+  const input = world({ chats: [{ id: "gone", tab: 1, cwd: "X:\\gone" }], terms: [{ id: 8, title: "sh" }], kinds: { "X:\\gone": "missing" } });
+  const go = (change, n) => run({ ...input, state: { ...input.state, ...change } }, "go", n).effects[0]?.tab;
+  assert.deepEqual([go({}, "1"), go({}, "2")], [8, undefined]);
+  assert.deepEqual([go({ folds: { "#missing": true } }, "1"), go({ folds: { "#missing": true } }, "2")], [8, 1]);
+  assert.equal(go({ folds: { "#missing": true }, shut: { loose: true } }, "1"), undefined);
 });
 
 test("a resumed chat owns its new tab until omp reports, and can be resumed again", () => {
@@ -71,7 +100,7 @@ test("a resumed chat owns its new tab until omp reports, and can be resumed agai
   const answer = (message) => onAnswer(asked, { id: 1, ...message }, input);
 
   const failed = answer({ ok: false });
-  assert.deepEqual(failed.effects, [{ op: "toast", level: "warn", text: "The tab did not open" }]);
+  assert.deepEqual(failed.effects, [toast("tab_failed", undefined, "warn")]);
   assert.equal(reduce(failed.state, { a: "open", v: ["b"] }, input).effects[0].op, "open");
 
   const { state } = answer({ ok: true, value: 7 });
@@ -88,7 +117,7 @@ test("a resumed chat owns its new tab until omp reports, and can be resumed agai
 test("a new chat keeps the pin or hide it got before omp named its file", () => {
   const input = world({ chats: [{ id: "old" }], focused: 7 });
   const asked = run(input, "new", PID);
-  assert.deepEqual(onAnswer(asked.state, { id: 1, ok: false }, input).effects, [{ op: "toast", level: "warn", text: "The tab did not open" }]);
+  assert.deepEqual(onAnswer(asked.state, { id: 1, ok: false }, input).effects, [toast("tab_failed", undefined, "warn")]);
 
   const { state } = onAnswer(asked.state, { id: 1, ok: true, value: 7 }, input);
   const early = world({ chats: [{ id: "old" }], terms: [{ id: 7, title: "New chat", cwd: ORBIT }], focused: 7 });
@@ -107,18 +136,18 @@ test("a new chat keeps the pin or hide it got before omp named its file", () => 
 test("open wakes a snoozed chat and leaves one that runs elsewhere alone", () => {
   const input = world({ chats: [{ id: "a", tab: 1 }, { id: "b", live: { turn: "idle" } }], state: { snooze: { a: { until: "reply" } } } });
   assert.deepEqual(run(input, "open", "a").state.snooze, {});
-  assert.deepEqual(run(input, "open", "b").effects, [toast("This chat is open in another window or terminal")]);
+  assert.deepEqual(run(input, "open", "b").effects, [toast("elsewhere")]);
 });
 
 test("a missing chat asks for a folder, then resumes there", () => {
   const input = world({ chats: [{ id: "m", cwd: "C:\\old\\pdf", prof: "team" }], kinds: { "C:\\old\\pdf": "missing" } });
   const asked = run(input, "folder", "m");
-  assert.deepEqual(asked.effects, [{ op: "pickFolder", id: 1, title: "Choose the new folder for this chat", start: HOME }]);
+  assert.deepEqual(asked.effects, [{ op: "pickFolder", id: 1, start: HOME }]);
   assert.deepEqual(run(input, "open", "m"), asked);
 
   const picked = onAnswer(asked.state, { id: 1, ok: true, value: ATLAS }, input);
   assert.deepEqual(picked.effects, [
-    { op: "open", id: 2, argv: ["omp", "--profile", "team", "--resume", fileOf("m", "team")], cwd: ATLAS, title: "m" }, toast("Chat moved to atlas"),
+    { op: "open", id: 2, argv: ["omp", "--profile", "team", "--resume", fileOf("m", "team")], cwd: ATLAS, title: "m" }, toast("moved", { project: "atlas" }),
   ]);
   assert.deepEqual(picked.state.folders, { m: ATLAS });
   assert.equal(picked.state.folds[ATLAS_ID], true);
@@ -132,7 +161,7 @@ test("a missing chat asks for a folder, then resumes there", () => {
 test("a missing chat that runs elsewhere is not resumed a second time", () => {
   const old = "C:\\old\\pdf";
   const spec = (live) => world({ chats: [{ id: "m", cwd: old, live }], kinds: { [old]: "missing" } });
-  const elsewhere = toast("This chat is open in another window or terminal");
+  const elsewhere = toast("elsewhere");
   assert.deepEqual(run(spec({ turn: "idle" }), "open", "m").effects, [elsewhere]);
 
   const closed = spec(), asked = run(closed, "open", "m").state;
@@ -145,13 +174,13 @@ test("new starts omp in the project or at home", () => {
   const input = world({ chats: [{ id: "a" }], state: { shut: { proj: true, loose: true } } });
   const inProject = run(input, "new", PID, "");
   assert.deepEqual(inProject.effects, [
-    { op: "open", id: 1, argv: ["omp", "--profile", "work"], cwd: ORBIT, title: "New chat" }, toast("orbit · opened with work"),
+    { op: "open", id: 1, argv: ["omp", "--profile", "work"], cwd: ORBIT }, toast("opened", { project: "orbit", profile: "work" }),
   ]);
   assert.deepEqual([inProject.state.folds, inProject.state.shut], [{ [PID]: true }, { loose: true }]);
   const loose = run(input, "new", "", "default");
-  assert.deepEqual(loose.effects[0], { op: "open", id: 1, argv: ["omp"], cwd: HOME, title: "New chat" });
+  assert.deepEqual(loose.effects[0], { op: "open", id: 1, argv: ["omp"], cwd: HOME });
   assert.deepEqual(loose.state.shut, { proj: true });
-  assert.equal(run({ ...input, lang: "tr" }, "new", "", "").effects[1].text, "Projesiz · work profiliyle açıldı");
+  assert.deepEqual(run(input, "new", "", "").effects[1], toast("opened", { project: undefined, profile: "work" }));
   unchanged(input, "new", "c:\\unknown", "");
   unchanged(input, "new", "", "unknown");
 });
@@ -192,14 +221,14 @@ test("color and lock show before Tern confirms them", () => {
   const none = run(input, "color", "a", "");
   assert.deepEqual([none.effects, after(input, none.state).chats.a.color], [[{ op: "colorTab", tab: 1, color: null }], undefined]);
   const locked = run(input, "lock", "a", "1");
-  assert.deepEqual([locked.effects, after(input, locked.state).chats.a.locked], [[{ op: "lockTab", tab: 1, on: true }, toast("Session locked")], true]);
+  assert.deepEqual([locked.effects, after(input, locked.state).chats.a.locked], [[{ op: "lockTab", tab: 1, on: true }, toast("session_locked")], true]);
   unchanged(input, "color", "b", "blue");
 });
 
 test("copyLink and copyPath", () => {
   const input = world({ chats: [{ id: "a", tab: 1 }, { id: "b" }] });
   assert.deepEqual(run(input, "copyLink", "a").effects, [{ op: "command", name: "copy_session_link", tab: 1, pane: 1 }]);
-  for (const id of ["a", PID]) assert.deepEqual(run(input, "copyPath", id).effects, [{ op: "copy", text: ORBIT }, toast("Folder path copied")]);
+  for (const id of ["a", PID]) assert.deepEqual(run(input, "copyPath", id).effects, [{ op: "copy", text: ORBIT }, toast("path_copied")]);
 });
 
 test("tab runs Tern's actions and moves a row by one", () => {
@@ -229,7 +258,7 @@ test("pin places a chat and keeps Tern's tabs in the same order", () => {
 
 test("hide and unhideAll", () => {
   const input = world({ chats: [{ id: "a" }, { id: "b", cwd: ATLAS }] });
-  const note = toast("Hidden. Settings › Lists brings it back");
+  const note = toast("hidden");
   const chat = run(input, "hide", "a");
   const both = reduce(chat.state, { a: "hideProject", v: [ATLAS_ID] }, input);
   assert.deepEqual([chat.effects, both.effects], [[note], [note]]);
@@ -308,6 +337,12 @@ test("reco, profile, showProfile, search, native and cmd", () => {
   assert.deepEqual([native.state.opts.native, native.effects], [false, [{ op: "native", on: false }]]);
   assert.deepEqual(run(input, "autohide", "1").effects, [{ op: "autohide", on: true }]);
   assert.deepEqual(run(input, "autohide", "0").effects, [{ op: "autohide", on: false }]);
+  assert.deepEqual(run(input, "digits", "1").effects, [{ op: "digits", on: true }]);
+  assert.deepEqual(run(input, "digits", "0").effects, [{ op: "digits", on: false }]);
+  const open = { op: "open", cwd: input.home, label: "menu.spend" };
+  assert.deepEqual(run(input, "spend", "work").effects, [{ ...open, argv: ["omp", "--profile", "work", "stats", "--port", "0"] }]);
+  assert.deepEqual(run(input, "spend", "default").effects, [{ ...open, argv: ["omp", "stats", "--port", "0"] }]);
+  unchanged(input, "spend", "unknown");
   const commands = { settings: "preferences", theme: "theme", host: "switch_host", updates: "check_for_updates", reload: "reload_plugins", help: "help" };
   for (const [name, id] of Object.entries(commands)) assert.deepEqual(run(input, "cmd", name).effects, [{ op: "command", name: id }]);
   unchanged(input, "cmd", "quit");
@@ -320,8 +355,8 @@ test("next walks the waiting chats after the selected one and unfolds their proj
   const go = (focused) => run(world({ chats: [...chats, { id: "idle", tab: 4 }], focused }), "next");
   for (const [focused, tab] of [[4, 1], [1, 2], [2, 3], [3, 1]]) assert.deepEqual(go(focused).effects, [{ op: "focusTab", tab, pane: tab }], `from ${focused}`);
   assert.equal(go(4).state.folds[PID], true);
-  const none = run(world({ chats: [{ id: "idle", tab: 4 }], lang: "tr" }), "next");
-  assert.deepEqual(none.effects, [toast("Cevap bekleyen sohbet yok")]);
+  const none = run(world({ chats: [{ id: "idle", tab: 4 }] }), "next");
+  assert.deepEqual(none.effects, [toast("none_waiting")]);
 });
 
 test("in a split tab every action goes to the pane of its chat", () => {
@@ -435,15 +470,14 @@ test("new projects get a fixed place on top", () => {
 test("the 90% warning comes once per account and window", () => {
   const account = { id: "anthropic:1a2b3c4d", name: "Claude", kind: "5h", pct: 90, reset: 75, seen: 0, level: 2, profiles: ["work"], windowStart: NOW - 225 * MINUTE };
   const input = world();
-  const warn = (state, change = {}, extra = {}) => warnings(state, { ...input, ...extra, limits: { ...input.limits, accounts: [{ ...account, ...change }] } });
+  const warn = (state, change = {}) => warnings(state, { ...input, limits: { ...input.limits, accounts: [{ ...account, ...change }] } });
   const first = warn(input.state);
-  assert.deepEqual(first.effects, [{ op: "toast", level: "warn", text: "Claude: 90% of the 5-hour limit is used", sub: "Resets in 1h 15m" }]);
+  assert.deepEqual(first.effects, [toast("limit.5h", { name: "Claude", pct: 90, reset: 75 }, "warn")]);
   assert.deepEqual(warn(first.state, { pct: 97, windowStart: account.windowStart + MINUTE }).effects, []);
   assert.equal(warn(first.state, { windowStart: account.windowStart + 300 * MINUTE }).effects.length, 1);
   assert.deepEqual(warn(input.state, { pct: 89 }).effects, []);
   assert.deepEqual(warn(input.state, { pct: undefined, stale: true }).effects, []);
-  const turkish = warn(input.state, { kind: "week", reset: 1500 }, { lang: "tr" }).effects[0];
-  assert.deepEqual([turkish.text, turkish.sub], ["Claude: haftalık limitin %90 kadarı doldu", "1g 1sa sonra sıfırlanır"]);
+  assert.equal(warn(input.state, { kind: "week" }).effects[0].key, "limit.week");
   const muted = { ...input.state, opts: { ...input.state.opts, warn: false } };
   assert.deepEqual(warn(muted).effects, []);
 });
@@ -530,6 +564,19 @@ test("a save waits for another window's lock and clears one that was left behind
   assert.deepEqual([new Store(dir).state.pins, existsSync(lock)], [["a"], false]);
 });
 
+test("a save that met a lock is made once the lock is gone", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "yan-store-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const lock = join(dir, "state.json.lock");
+  const store = new Store(dir);
+  writeFileSync(lock, "");
+  store.set({ ...store.state, pins: ["a"] });
+  store.flush();
+  rmSync(lock);
+  for (const end = Date.now() + 3000; !existsSync(join(dir, "state.json")) && Date.now() < end; ) await delay(10);
+  assert.deepEqual(new Store(dir).state.pins, ["a"]);
+});
+
 test("closing frozen chats spares a tab that holds anything else", () => {
   const old = 2 * 24 * 60;
   const chats = [{ id: "a", tab: 1, ago: old, panes: 1 }, { id: "b", tab: 2, ago: old, panes: 2 }, { id: "c", tab: 3, ago: old, panes: 2 }, { id: "d", tab: 3, ago: old }];
@@ -548,4 +595,12 @@ test("a snoozed question stays asleep while its tab is reported late after a res
 test("reordering projects keeps the place of one whose folder is away", () => {
   const input = world({ chats: [{ id: "a" }, { id: "b", cwd: ATLAS }], state: { projects: [PID, "e:\\away", ATLAS_ID] } });
   assert.deepEqual(run(input, "move", "project", ATLAS_ID, PID).state.projects, [ATLAS_ID, PID, "e:\\away"]);
+});
+
+test("a chat or project takes its own choice for after a limit, and gives it back", () => {
+  const input = world({ chats: [{ id: "a", tab: 1 }] });
+  assert.deepEqual(run(input, "resumes", "a", "1").state.resumes, { a: true });
+  assert.deepEqual(run(input, "resumes", PID, "0").state.resumes, { [PID]: false });
+  assert.deepEqual(run({ ...input, state: run(input, "resumes", "a", "1").state }, "resumes", "a", "").state.resumes, {});
+  unchanged(input, "resumes", "nobody", "1");
 });

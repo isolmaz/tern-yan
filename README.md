@@ -15,8 +15,8 @@ It reads chats, limits and spending from every omp profile and never changes a c
 
 ## Install
 
-Needs Tern with vertical tabs, omp, git and Node.js with `node:sqlite` on `PATH`. Made and tested on Windows 11 with
-Tern 1.0.5 and Node.js 26; other systems are untested.
+Needs Tern with vertical tabs, omp, git and Node.js 22.18 or newer (in the 23 line 23.6 or newer) on `PATH`. Made and
+tested on Windows 11 with Tern 1.0.5 and Node.js 26; other systems are untested.
 
 1. In Tern, open Settings › Plugins, paste `https://github.com/isolmaz/tern-yan` under **Install…** and press
    **Install**. The same from a terminal:
@@ -38,14 +38,18 @@ To update, run the first command again with `--force`, then step 2.
 
 ## Remove
 
+If you turned **Ctrl+1** to **Ctrl+9** on, turn them off first in **Sidebar settings › Shortcuts**: they are in Tern's own
+keyboard settings and would stay there.
+
 ```sh
 node "$(tern plugin dir)/yan/omp/install.mjs" --remove
 tern plugin remove yan
 ```
 
 Two folders stay until you delete them: `.omp/yan` in your home folder, and Tern's `plugin-data/yan`, on Windows in
-`%LOCALAPPDATA%\Tern`. They hold chat names, folder paths and costs. If omp crashed or was killed, `.omp/yan` can also hold
-an open question, the first line of the last answer, an error or a background command.
+`%LOCALAPPDATA%\Tern`. They hold chat names, folder paths, costs and the names of subagents and providers. If omp crashed
+or was killed, `.omp/yan` can also hold an open question, the first line of the last answer, an error or a background
+command.
 
 ## Use
 
@@ -56,22 +60,37 @@ an open question, the first line of the last answer, an error or a background co
 - **New chat** and the **+** on a project open a chat with the default profile. Click the profile name to choose it.
 - Drag chats and projects to reorder them, and the lines between sections to resize them.
 - Right-click a chat or a project for its menu.
+- Rest the pointer on a chat for its card: what it is doing, the last answer, how full its memory is, cost and model. The
+  card burns, freezes or glows with the chat. **Sidebar settings › Hover card** turns it off, hides the last answer, adds
+  tasks, subagents and the limit, and sets its effects and speed.
 - The ring around your picture is the limit of the default profile's account. Click either of them for all
-  accounts, the default profile, and the settings of the sidebar and of Tern.
+  accounts, the default profile, and the settings of the sidebar and of Tern. An account tells when it will be full at the
+  pace of the last hour, or how much of its limit will go unused.
+- **Spending** in the menu of your picture runs `omp stats` for a profile in a new tab. omp shows its own statistics page
+  there: cost by day, model and project. Closing the tab ends it.
+- **Sidebar settings › Status › Continue when the limit resets** lets a chat that ran into a usage limit wait and go on by
+  itself while its tab stays open. It is off at first, and the menu of a chat or project can differ from it. Turning it on
+  for a chat that stopped at its limit in the omp that is still open sends `Continue.` there.
 - A short tick on the left of a chat means it is open in a tab; the long bar marks the one on screen.
 - The panel button beside the search switches Tern's own auto-hide: the sidebar stays open, or hides when the pointer leaves.
+- **Ctrl+1** to **Ctrl+9** jump to your pinned chats and then to the open chats and terminals, counted from the top. Folded
+  projects and sections do not count. The Shortcuts page of **Sidebar settings** turns this on: it writes the keys to
+  Tern's own keyboard settings and leaves a key alone that you gave to something else.
 - The bell lists the chats that need you.
 - The Shortcuts page of **Sidebar settings** shows the keys in effect.
 
 <p align="center"><img src="assets/settings.gif" width="800" alt="The pages of Sidebar settings, with one switch that turns every effect off"></p>
 
-Colors, fonts, language (English or Turkish), reduced motion, column width, tab colors and shortcuts follow Tern. Names and
-order go the other way: rename or move a chat here and its Tern tab changes too.
+Colors, fonts, language, reduced motion, column width, tab colors and shortcuts follow Tern. The sidebar speaks every
+language Tern does; the translations other than English and Turkish were made by machine. Model and provider names come
+from omp; until omp has run once with the plugin, accounts show its short ids. Names and order go the other way: rename
+or move a chat here and its Tern tab changes too.
 
 Closing a tab with something still running in it asks first; Tern's own setting for confirming before closing applies here too.
 A tab with an unsaved file, notebook or database stays open until you save or revert it.
 
-Commands and questions shown under a chat have keys and passwords replaced by `…`. This recognizes the usual ways of
+Commands and questions shown under a chat, and the last answer and the current task on its card, have keys and passwords
+replaced by `…`. This recognizes the usual ways of
 writing them, not every possible one.
 
 If the list ever fails, Tern's own tab list comes back by itself. `Alt+Shift+M` switches between the two.
@@ -97,6 +116,7 @@ only in Pinned. Every effect can be turned off under Sidebar settings › Effect
 | `core` | Node: reads omp's files, keeps the state, builds the model |
 | `window.luau` | Tern's window: tabs, agents, settings, shortcuts |
 | `ui`, `styles` | the sidebar itself |
+| `locales` | its texts, one file per language |
 | `omp` | omp: the extension and its installer |
 
 ```sh
@@ -104,7 +124,7 @@ git clone https://github.com/isolmaz/tern-yan.git
 cd tern-yan
 tern plugin link .   # loads this folder; saving a file reloads it
 node omp/install.mjs
-node --test core/test/*.test.mjs omp/test/*.test.mjs
+node --test core/test/*.test.mjs omp/test/*.test.mjs tests/*.test.mjs
 ```
 
 Set `YAN_OMP_HOME` to use another omp folder; `node tests/make-home.mjs <new folder>` makes a sample one.
