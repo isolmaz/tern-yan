@@ -4,7 +4,9 @@
 -- A `reopen` handler would name the file too, but with one Tern ignores the command omp gave for its restore.
 
 -- Both by pane as text, as JSON has no number keys.
-local files: { [string]: string } = tern.kv.get("files") or {}
+-- `get` raises when it can't read the store; the windows tell the files again.
+local ok, stored = pcall(tern.kv.get, "files")
+local files: { [string]: string } = if ok and stored then stored else {}
 local reopened: { [string]: { file: string, at: number } } = {}
 
 local function store()
