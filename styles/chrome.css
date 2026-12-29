@@ -248,6 +248,26 @@ html.tabs-v:has(aside#sidebar > .plugin-mount[data-plugin='yan'] .oc-root) {
 	--yan-toast: 0px;
 	/* Where a toast stands. However much is below it, it and a banner stay inside the window. */
 	--yan-at: min(calc(var(--yan-lo) + var(--yan-needs) + var(--yan-card)), calc(100vh - 260px));
+	/* The light on their edge: `.oc-beam` in fx.css, with the same stops and speed. */
+	--yan-stops:
+		transparent 58%, color-mix(in srgb, var(--accent) 30%, transparent) 76%, var(--accent) 92%, #fff 95%,
+		transparent 97%;
+	--yan-light: conic-gradient(from 0deg, var(--yan-stops));
+	--yan-turn: yan-turn 4.2s linear infinite;
+
+	/* As on our card: none without status effects, a still one without motion. */
+	&:has(.oc-plain) {
+		--yan-light: none;
+		--yan-turn: none;
+	}
+
+	&:has(.oc-still) {
+		--yan-turn: none;
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		--yan-turn: none;
+	}
 
 	/* One stack per kind: two lines of title and how long it waits; what failed doesn't wait. */
 	&:has(#needs.stage:not(.away) .g-questions) {
@@ -390,11 +410,11 @@ html.tabs-v:has(aside#sidebar > .plugin-mount[data-plugin='yan'] .oc-root) {
 
 		#needs.stage {
 			--yan-rise: -22px;
+			--yan-w: min(344px, calc(100vw - 24px));
 			top: calc(var(--tn-bar, 0px) / var(--tn-zoom, 1) + 10px) !important;
 			right: 12px;
 			bottom: auto;
 			left: auto;
-			width: var(--plat-w);
 		}
 	}
 
@@ -421,7 +441,7 @@ html.tabs-v:has(aside#sidebar > .plugin-mount[data-plugin='yan'] .oc-root) {
 	/* The look of our card. Tern builds its edge, contrast and pressed states from these two. */
 	.tn-bn-card,
 	#needs.stage .tn-nd-card {
-		--yan-tone: var(--warn);
+		--yan-tone: var(--accent);
 		--plat-r: 12px;
 		--plat-shadow: 0 8px 28px color-mix(in srgb, var(--yan-tone) 16%, transparent), var(--pop-shadow);
 	}
@@ -514,6 +534,47 @@ html.tabs-v:has(aside#sidebar > .plugin-mount[data-plugin='yan'] .oc-root) {
 		overflow: hidden;
 	}
 
+	.toast,
+	.tn-bn-card,
+	#needs.stage .tn-nd-card {
+		isolation: isolate;
+	}
+
+	/* The ground of our card (`.oc-in`), under the text. Tern shows a pressed or chosen card in its background-image. */
+	.toast::before,
+	.tn-bn-card::before,
+	#needs.stage .tn-nd-card::before {
+		content: '';
+		position: absolute;
+		z-index: -1;
+		inset: 0;
+		border-radius: inherit;
+		background: radial-gradient(
+			220px 110px at 0% 0%,
+			color-mix(in srgb, var(--accent) 15%, transparent),
+			transparent
+		);
+		pointer-events: none;
+	}
+
+	/* A mask leaves only the edge of the gradient. Clipping the card would cut off its ×, which stands outside. Cards
+	   folded behind the first get no light. */
+	.toast::after,
+	.tn-bn-card::after,
+	#needs.stage .tn-nd-card:not(.e1, .e2, .far)::after {
+		content: '';
+		position: absolute;
+		inset: 0;
+		padding: 1.4px;
+		border-radius: inherit;
+		background: var(--fill-4) var(--yan-light);
+		mask:
+			linear-gradient(#000, #000) content-box exclude,
+			linear-gradient(#000, #000);
+		pointer-events: none;
+		animation: var(--yan-turn);
+	}
+
 	.toast:not(.swap, .closing),
 	.tn-bn-card:not(.out),
 	#needs.stage .tn-nd-stack {
@@ -537,5 +598,12 @@ html.tabs-v:has(aside#sidebar > .plugin-mount[data-plugin='yan'] .oc-root) {
 	from {
 		opacity: 0;
 		transform: translateY(var(--yan-rise)) scale(0.94);
+	}
+}
+
+/* Tern turns a conic gradient between two angles; custom properties and `@property` don't animate there. */
+@keyframes yan-turn {
+	to {
+		background-image: conic-gradient(from 360deg, var(--yan-stops));
 	}
 }

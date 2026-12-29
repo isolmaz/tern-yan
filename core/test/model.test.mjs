@@ -59,6 +59,7 @@ test("omp's icon and code leave the title, and only those", () => {
     ["🇹🇷 TRNS: Turkish texts", "🇹🇷", "Turkish texts"],
     ["\u23fb PWR: Sleep", "\u23fb", "Sleep"],
     ["♥ LOVE: Letter", "♥", "Letter"],
+    ["\u2600\ufe0e SUN: Shine", "\u2600\ufe0e", "Shine"],
     ["🎵🎵 TUNE: Twice", undefined, "🎵🎵 TUNE: Twice"],
     ["FIX: The login loop", undefined, "FIX: The login loop"],
     ["🎵 Sound levels", undefined, "🎵 Sound levels"],
@@ -91,7 +92,9 @@ test("a question counts as asked by Tern's card only when no other pane off scre
   assert.deepEqual(lone({}), ["a", true]);
   assert.deepEqual(lone({ terms: [{ id: 9, title: "claude" }] }, other), ["a", undefined]);
   assert.deepEqual(lone({ chats: [chats[0], { ...chats[1], agent: "waiting_input" }] }), ["a", true], "the pane on screen has no card");
-  assert.deepEqual(lone({ chats: [{ ...chats[0], agent: "working", live: { ask: "Which one?" } }, chats[1]] }), ["a", undefined], "Tern does not know of it");
+  const untold = [{ ...chats[0], agent: "working", live: { ask: "Which one?" } }, chats[1]];
+  assert.deepEqual(lone({ chats: untold }), ["a", undefined], "Tern does not know of it");
+  assert.deepEqual(lone({ chats: untold, terms: [{ id: 9, title: "claude" }] }, other), ["a", undefined], "the one card is another agent's");
 });
 
 test("the open list has every tab, waiting chats first, hidden and snoozed ones too", () => {

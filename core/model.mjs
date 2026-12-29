@@ -152,7 +152,7 @@ function byHand(order, fallback) {
 }
 
 // One emoji, or one glyph of a Nerd Font; its power symbols lie outside the private use area.
-const HEAD = /^(\p{RGI_Emoji}|\p{Extended_Pictographic}|\p{Co}|[\u23fb-\u23fe\u2b58]) [\p{Lu}\d]+: (?=\S)/v;
+const HEAD = /^(\p{RGI_Emoji}|\p{Extended_Pictographic}\ufe0e?|\p{Co}|[\u23fb-\u23fe\u2b58]) [\p{Lu}\d]+: (?=\S)/v;
 
 /** omp can head a title with an icon and a short code, as in "🎵 TUNE: Sound levels". `name` is what follows that `head`. */
 export function splitTitle(title = "") {

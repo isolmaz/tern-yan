@@ -83,9 +83,10 @@ command.
   Tern's own keyboard settings and leaves a key alone that you gave to something else.
 - The bell lists the chats that need you.
 - Tern's notices, its **Finished** banners and its cards for waiting agents stand at the foot of the column.
-  **Sidebar settings › Status › Place of notices** puts them into another corner of the window. In the column, one chat
-  that waits with a plain question shows it only on Tern's card, which also takes the answer. While the column hides
-  itself, the waiting cards keep Tern's place at the top right.
+  **Sidebar settings › Status › Place of notices** puts them into another corner of the window. The light around them has
+  the accent color you chose in Tern. In the column, one chat
+  that waits with a plain question shows it only on Tern's card, which also takes the answer. With a left corner
+  and a column that hides itself, the waiting cards stand at the top right, where they do not cover the prompt.
 - When omp asks before it runs a command or code, or writes a file, the card above the footer has **Allow** and **Deny**;
   **Allow** counts once. The buttons appear only if the card can show all of it in plain sight and omp lets a plugin answer
   it. **Approve** on a plan is omp's own "Approve and execute", which starts fresh with just the plan. Other questions, and

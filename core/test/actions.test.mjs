@@ -386,6 +386,7 @@ test("opt takes only known values", () => {
   assert.equal(run(input, "opt", "dense", "true").state.opts.dense, true);
   assert.equal(run(input, "opt", "age", "0").state.opts.age, false);
   assert.equal(run(input, "opt", "fireAt", "late").state.opts.fireAt, "late");
+  assert.equal(run(input, "opt", "noticeAt", "tr").state.opts.noticeAt, "tr");
   const limit = run(input, "opt", "limit", "-1").state;
   assert.deepEqual([limit.opts.limit, limit.view.more], [-1, {}]);
   assert.deepEqual(run(input, "opt", "native", "1").effects, [{ op: "native", on: true }]);
