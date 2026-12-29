@@ -1022,9 +1022,19 @@
 	color: var(--oc-fc);
 }
 
+/* In right-to-left the frost branch lies behind the icon at every level. */
+.oc-hot2 > .oc-topic,
+.oc-hot3 > .oc-topic,
+.oc-cold3 > .oc-topic,
+.oc-rtl .oc-cold > .oc-topic {
+	color: var(--oc-1);
+}
+
 .oc-hot2 .oc-lbl,
 .oc-hot2 .oc-l2,
 .oc-hot2 .oc-hc,
+.oc-hot2 > .oc-topic,
+.oc-hot3 > .oc-topic,
 .oc-hot3 .oc-lbl,
 .oc-hot3 .oc-l2,
 .oc-hot3 .oc-hc {
@@ -1166,6 +1176,7 @@
 	color: #f2fbff;
 }
 
+.oc-cold3 > .oc-topic,
 .oc-cold3 .oc-lbl,
 .oc-cold3 .oc-l2,
 .oc-cold3 .oc-end {

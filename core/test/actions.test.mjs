@@ -273,6 +273,16 @@ test("rename shows at once and renames the tab of an open chat", () => {
   unchanged(input, "rename", "a", "  ");
 });
 
+test("a rename keeps omp's icon and code, unless the new name brings its own", () => {
+  const input = world({ chats: [{ id: "a", tab: 1, title: "🎵 TUNE: Levels" }], terms: [{ id: 8, name: "🎵 TUNE: Copy", cwd: ORBIT }] });
+  const { state, effects } = run(input, "rename", "a", "Louder");
+  assert.deepEqual([state.names, effects[0].name], [{ a: "🎵 TUNE: Louder" }, "🎵 TUNE: Louder"]);
+  const { icon, title } = after(input, state).chats.a;
+  assert.deepEqual([icon, title], ["🎵", "Louder"]);
+  assert.equal(run(input, "rename", "a", "🐛 FIX: Loop").state.names.a, "🐛 FIX: Loop");
+  assert.equal(run(input, "rename", "tab:8", "").effects[0].name, "");
+});
+
 test("color and lock show before Tern confirms them", () => {
   const input = world({ chats: [{ id: "a", tab: 1, color: "red" }, { id: "b" }] });
   const blue = run(input, "color", "a", "blue");

@@ -7,7 +7,7 @@ const LOCK_STALE = 2000;
 const LOCK_TRIES = 250;
 
 export const OPTS = {
-  dense: false, age: true, tag: "diff", ask: true, subs: true, colors: true,
+  dense: false, age: true, icons: false, tag: "diff", ask: true, subs: true, colors: true,
   limit: 5, chatSort: "recent", projSort: "manual",
   terms: true, gone: true, bg: true, confirm: true, wake: true, native: false,
   fxAll: true, fxState: true, fxColor: true, fire: true, fireProj: true, fireBy: "pace", fireAt: "normal",

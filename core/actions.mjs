@@ -1,4 +1,4 @@
-import { chatOfFile, numbered, openChats, partIds, survey, tabOrder } from "./model.mjs";
+import { chatOfFile, numbered, openChats, partIds, splitTitle, survey, tabOrder } from "./model.mjs";
 import { isOption, OPTS } from "./store.mjs";
 
 const MINUTE = 60_000;
@@ -124,8 +124,10 @@ const ACTIONS = {
 
   rename(state, [id, title = ""], ctx) {
     const row = look(state, ctx).rows.get(id);
-    const name = Array.from(title.replace(/\s+/g, " ").trim()).slice(0, NAME_CAP).join("");
-    if (!row || (!name && !row.term)) return;
+    const typed = Array.from(title.replace(/\s+/g, " ").trim()).slice(0, NAME_CAP).join("");
+    if (!row || (!typed && !row.term)) return;
+    // The field shows the title without omp's icon and code, so they are put back.
+    const name = typed && !splitTitle(typed).head ? splitTitle(row.title).head + typed : typed;
     const effects = row.open ? [{ op: "renameTab", tab: row.tab, name }] : [];
     return { state: row.term ? overlay(state, row.tab, { name }, ctx.now) : put(state, "names", id, name), effects };
   },

@@ -159,6 +159,7 @@ function FILL.look(c, page)
 		{ "always", c.t("menu.tag.always") },
 		{ "off", c.t("menu.tag.off") },
 	})
+	switch(c, rows, "icons", c.t("menu.opt.icons.text"))
 	switch(c, rows, "age")
 	switch(c, rows, "colors", c.t("menu.opt.colors.text"))
 	local lines = cards(c, page, "lines")
