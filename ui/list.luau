@@ -195,11 +195,24 @@ local function glide()
 	end)
 end
 
+local DOUBLE_MS = 500
+local opened: string? = nil
+
 local function openChat(id: string)
+	-- A chat that opens moves up, so the second half of a double click lands on the row that took its place.
+	if opened and opened ~= id then
+		return
+	end
 	local chat = c.m.chats[id]
 	if chat.missing and not chat.tab then
 		c.set({ dialog = { kind = "missing", id = id } })
 		return
+	end
+	if not chat.tab and not opened then
+		opened = id
+		c.ui.after(DOUBLE_MS, function()
+			opened = nil
+		end)
 	end
 	c.act("open", id)
 	if c.m.sel ~= id then

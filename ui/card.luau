@@ -34,8 +34,8 @@ local function draw(c, parent, chat, class: string?, busy: boolean?, reply: ((st
 	local title = chat.title or c.t("list.newChat")
 	local answer = c.t("shell.answer")
 	local look = if class then "oc-need " .. class else "oc-need"
-	-- Tern's card asks the same and also takes the answer; chrome.css then hides this one.
-	if c.m.lone and not gate and not leaving then
+	-- Tern's card asks the same; chrome.css hides it in the column.
+	if c.m.lone and not leaving then
 		look ..= " oc-lone"
 	end
 	local label = title .. (if question then ". " .. question else "")

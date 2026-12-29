@@ -427,13 +427,18 @@ html.tabs-v:has(aside#sidebar > .plugin-mount[data-plugin='yan'] .oc-root) {
 		margin-bottom: min(var(--yan-needs), 70vh);
 	}
 
-	/* A question stands once: Tern's card also takes the answer. card.luau tells when that card is for the same chat. */
+	/*
+	 * In the column a question stands once, on our card; card.luau tells when Tern's is for the same chat. omp takes a
+	 * reply typed on Tern's card for its first option.
+	 */
 	&:not(.tabs-auto):has(#needs.stage:not(.away) .tn-nd-stack:is(.g-questions, .g-approvals, .g-plans)):has(
 			:is(.oc-at-bl, .oc-at-tl) .oc-lone
 		) {
-		--yan-card: 0px;
+		--yan-questions: 0px;
+		--yan-approvals: 0px;
+		--yan-plans: 0px;
 
-		.oc-need {
+		#needs.stage .tn-nd-stack:is(.g-questions, .g-approvals, .g-plans) {
 			display: none;
 		}
 	}
