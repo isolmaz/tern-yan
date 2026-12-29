@@ -56,6 +56,10 @@ test("omp's icon and code leave the title, and only those", () => {
     ["🎵 TUNE: Sound levels", "🎵", "Sound levels"],
     ["⚙️ CI2: Speed: up", "⚙️", "Speed: up"],
     ["👩‍💻 DEV: Pair up", "👩‍💻", "Pair up"],
+    ["🇹🇷 TRNS: Turkish texts", "🇹🇷", "Turkish texts"],
+    ["\u23fb PWR: Sleep", "\u23fb", "Sleep"],
+    ["♥ LOVE: Letter", "♥", "Letter"],
+    ["🎵🎵 TUNE: Twice", undefined, "🎵🎵 TUNE: Twice"],
     ["FIX: The login loop", undefined, "FIX: The login loop"],
     ["🎵 Sound levels", undefined, "🎵 Sound levels"],
     ["🎵 TUNE: ", undefined, "🎵 TUNE: "],
@@ -74,6 +78,22 @@ test("the icon and code do not count when chats are sorted by name, and search s
   assert.deepEqual(model({ chats, state: { view: { q: "zzz" } } }).search.ids, ["a"]);
 });
 
+test("a question counts as asked by Tern's card only when no other pane off screen waits", () => {
+  const chats = [{ id: "a", tab: 1, agent: "waiting_input" }, { id: "b", tab: 2 }];
+  const lone = (spec, change = () => {}) => {
+    const input = world({ chats, focused: 2, ...spec });
+    input.win.focusedPane = 2;
+    change(input.win);
+    const m = buildModel(input);
+    return [m.need, m.lone];
+  };
+  const other = (win) => win.agents.push({ pane: 9, tab: 9, state: "waiting_input" });
+  assert.deepEqual(lone({}), ["a", true]);
+  assert.deepEqual(lone({ terms: [{ id: 9, title: "claude" }] }, other), ["a", undefined]);
+  assert.deepEqual(lone({ chats: [chats[0], { ...chats[1], agent: "waiting_input" }] }), ["a", true], "the pane on screen has no card");
+  assert.deepEqual(lone({ chats: [{ ...chats[0], agent: "working", live: { ask: "Which one?" } }, chats[1]] }), ["a", undefined], "Tern does not know of it");
+});
+
 test("the open list has every tab, waiting chats first, hidden and snoozed ones too", () => {
   const m = model({
     chats: [
@@ -87,6 +107,7 @@ test("the open list has every tab, waiting chats first, hidden and snoozed ones 
   assert.deepEqual(m.open, ["asks", "idle", "hidden", "asleep", "gone", "off", "tab:7"]);
   assert.deepEqual(m.open.filter((id) => !m.chats[id]), []);
   assert.equal(m.chats["tab:7"].what, "git");
+  assert.deepEqual(m.open.filter((id) => m.chats[id].hidden), ["hidden", "gone", "off"]);
 });
 
 test("status takes the first rule that fits", () => {
@@ -515,7 +536,7 @@ test("the model has the contract's fields and no others", () => {
   const m = buildModel(input);
   assert.deepEqual(JSON.parse(JSON.stringify(m)), m, "no undefined members");
   assert.deepEqual(Object.keys(m).sort(), [
-    "accounts", "acct", "attention", "chats", "frozen", "hidden", "loose", "missing", "motion", "need", "open", "opts", "pins", "profile", "profiles",
+    "accounts", "acct", "attention", "chats", "frozen", "hidden", "lone", "loose", "missing", "motion", "need", "open", "opts", "pins", "profile", "profiles",
     "projects", "rev", "search", "sections", "sel", "snoozed", "status", "tern",
   ]);
   assert.deepEqual(m.chats.a, {

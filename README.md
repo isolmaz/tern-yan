@@ -72,8 +72,8 @@ command.
   itself while its tab stays open. It is off at first, and the menu of a chat or project can differ from it. Turning it on
   for a chat that stopped at its limit in the omp that is still open sends `Continue.` there.
 - A short tick on the left of a chat means it is open in a tab; the long bar marks the one on screen.
-- **Open** beside **Pinned** leaves only what is open in a tab, terminals and hidden or snoozed chats included. Click it
-  again, or **Pinned**, for the whole list.
+- **Open** beside **Pinned** leaves only what is open in a tab: chats, also hidden and snoozed ones, and terminals, unless
+  **Sidebar settings › Lists** leaves those out. Click it again, or **Pinned**, for the whole list.
 - **Sidebar settings › Appearance › Icons**, off at first, puts an icon in front of every chat that has one in its omp
   title, and of git, file, browser and terminal tabs. The icon and short code of such a title, as in `🎵 TUNE: Sound levels`,
   are never part of the name shown here.
@@ -82,9 +82,10 @@ command.
   projects and sections do not count. The Shortcuts page of **Sidebar settings** turns this on: it writes the keys to
   Tern's own keyboard settings and leaves a key alone that you gave to something else.
 - The bell lists the chats that need you.
-- Tern's notices, its **Finished** banners and its cards for waiting agents stand at the foot of the column. A plain
-  question shows there once, on Tern's card, which also takes the answer. While the column hides itself, the waiting cards
-  keep Tern's place at the top right.
+- Tern's notices, its **Finished** banners and its cards for waiting agents stand at the foot of the column.
+  **Sidebar settings › Status › Place of notices** puts them into another corner of the window. In the column, one chat
+  that waits with a plain question shows it only on Tern's card, which also takes the answer. While the column hides
+  itself, the waiting cards keep Tern's place at the top right.
 - When omp asks before it runs a command or code, or writes a file, the card above the footer has **Allow** and **Deny**;
   **Allow** counts once. The buttons appear only if the card can show all of it in plain sight and omp lets a plugin answer
   it. **Approve** on a plan is omp's own "Approve and execute", which starts fresh with just the plan. Other questions, and

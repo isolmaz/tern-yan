@@ -59,7 +59,7 @@ local failures: { number } = {}
 local fresh = false -- no model has come from the running core yet
 
 -- Kinds of panes whose tab gets an icon of its own.
-local ICONED = table.freeze({ git = true, files = true, browser = true })
+local ICONED = table.freeze({ git = true, file = true, files = true, browser = true })
 
 local mounted = false
 local broken = false -- the bundle failed; only the user mounts it again

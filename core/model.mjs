@@ -151,7 +151,8 @@ function byHand(order, fallback) {
   return (a, b) => (at.get(a.id) ?? -1) - (at.get(b.id) ?? -1) || fallback(a, b);
 }
 
-const HEAD = /^(\p{Co}|\p{Extended_Pictographic}[\p{Extended_Pictographic}\p{Emoji_Modifier}\u200d\ufe0f]*) [\p{Lu}\d]+: (?=\S)/u;
+// One emoji, or one glyph of a Nerd Font; its power symbols lie outside the private use area.
+const HEAD = /^(\p{RGI_Emoji}|\p{Extended_Pictographic}|\p{Co}|[\u23fb-\u23fe\u2b58]) [\p{Lu}\d]+: (?=\S)/v;
 
 /** omp can head a title with an icon and a short code, as in "🎵 TUNE: Sound levels". `name` is what follows that `head`. */
 export function splitTitle(title = "") {
@@ -311,7 +312,7 @@ export function survey(input) {
     rows, groups, projects,
     profile: defaultProfile(state, profiles),
     pins: state.pins.map((id) => rows.get(id)).filter((row) => row?.listed),
-    // Hidden and snoozed ones too: a tab that is open can always be found here.
+    // Hidden and snoozed ones too: a chat that is open can always be found here.
     open: all.filter((row) => row.open).sort(byRecent),
     snoozed: all.filter((row) => row.asleep && !row.hidden).sort((a, b) => (a.nap.until === "reply") - (b.nap.until === "reply") || a.nap.until - b.nap.until || byActivity(a, b)),
     attention: ATTENTION.map((st) => ({ st, rows: listed.filter((row) => row.st === st) })),
@@ -363,6 +364,7 @@ function printChat(row, now) {
   if (row.hot) chat.hot = row.hot;
   if (row.cold) chat.cold = row.cold;
   if (row.pin) chat.pin = true;
+  if (row.hidden) chat.hidden = true;
   if (row.asleep) chat.until = row.nap.until === "reply" ? -1 : Math.ceil((row.nap.until - now) / MINUTE);
   if (row.kind === "missing") chat.missing = true;
   return chat;
@@ -437,7 +439,12 @@ export function buildModel(input, view = survey(input)) {
     groups: view.attention.filter((group) => group.rows.length).map(({ st, rows }) => ({ st, ids: idsOf(rows) })),
   };
   const need = view.attention[0].rows.find((row) => row !== view.sel);
-  if (need) model.need = need.id;
+  if (need) {
+    model.need = need.id;
+    // Tern has a card for every waiting pane but the one on screen. With just one, that card is for this chat.
+    const asking = input.win.agents.filter((agent) => agent.state === "waiting_input" && agent.pane !== input.win.focusedPane);
+    if (asking.length === 1 && asking[0].pane === need.pane) model.lone = true;
+  }
   const { q } = state.view;
   if (q) {
     const wanted = fold(q), hits = [...view.rows.values()].filter((row) => fold(`${row.title ?? ""} ${row.pname ?? ""}`).includes(wanted)).sort(byRecent);

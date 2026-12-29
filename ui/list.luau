@@ -12,7 +12,7 @@ local SUMMARY = table.freeze({
 	table.freeze({ id = "", st = "work" }),
 })
 
-local TAB_ICON = table.freeze({ git = "git-branch", files = "folder", browser = "globe" })
+local TAB_ICON = table.freeze({ git = "git-branch", file = "file", files = "folder", browser = "globe" })
 
 local FLIP = table.freeze({ flip = 260, exit = 140 })
 local GLIDE = table.freeze({ flip = 380, bounce = 0.2 })
@@ -1046,6 +1046,18 @@ local function heightOf(id: string): number?
 	return c.m.sections[id].h
 end
 
+local opensKey: string? = nil
+
+local function showOpen(on: boolean)
+	c.set({ opens = on })
+	-- The button stands in another place in the other view. This does nothing while a terminal has the focus.
+	if opensKey then
+		c.ui.focus(opensKey)
+	end
+end
+
+local TOPICS_KEYS = table.freeze({ down = "rows" })
+
 -- The heading beside Pinned that leaves only what is open in a tab.
 local function drawOpens(head)
 	local on = view == "open"
@@ -1055,17 +1067,28 @@ local function drawOpens(head)
 		["aria-pressed"] = tostring(on),
 		on = {
 			click = function()
-				c.set({ opens = not on })
+				showOpen(not on)
 			end,
 		},
 	})
+	opensKey = button.key
 	kit.el(button, "name", "span", { text = c.t("list.open") })
 	kit.el(button, "n", "span", { class = "oc-opens-n", text = c.num(#c.m.open) })
 end
 
 -- Holds the place of the Pinned heading where that section is not drawn.
 local function drawTopics(root)
-	local head = kit.el(root, "topics", "div", { class = "oc-sec" })
+	local head = kit.el(root, "topics", "div", {
+		class = "oc-sec",
+		keys = TOPICS_KEYS,
+		on = {
+			shortcut = function()
+				if stops[1] then
+					goTo(stops[1])
+				end
+			end,
+		},
+	})
 	local on = view == "open"
 	kit.el(head, "pinned", "button", {
 		type = "button",
@@ -1074,7 +1097,7 @@ local function drawTopics(root)
 		disabled = not on,
 		on = {
 			click = function()
-				c.set({ opens = false })
+				showOpen(false)
 			end,
 		},
 	})

@@ -2,9 +2,31 @@
  * Every rule needs our drawn root in the side column. Without it (native list on, bundle failed, core gone, plugin off,
  * tabs on top) nothing here matches and Tern's own list and strip are untouched.
  */
-html.tabs-v aside#sidebar:has(> .plugin-mount[data-plugin='yan'] .oc-root) {
+html.tabs-v:has(aside#sidebar > .plugin-mount[data-plugin='yan'] .oc-root) {
 	/* Room for window buttons Tern draws over the column's top left; 0 when they are elsewhere. */
 	--oc-top: min(calc(var(--tn-bar, 0px) / var(--tn-zoom, 1)), calc(var(--tl-inset, 0px) * 1000));
+	/* Tern's update and sign-in buttons float above the foot. */
+	--yan-kick: 0px;
+
+	&:is(.lay-rail, .lay-float) {
+		--oc-top: calc(var(--tn-rail-top, 0px) / var(--tn-zoom, 1));
+	}
+
+	&:is(.tn-update, .tn-cloud):is(.lay-studio, .lay-rail, .lay-float) {
+		--yan-kick: 40px;
+	}
+
+	&.tn-update.tn-cloud:is(.lay-studio, .lay-rail, .lay-float) {
+		--yan-kick: 72px;
+	}
+
+	/* foot.css leaves this room above the foot. */
+	.oc-root {
+		--oc-notice: var(--yan-kick);
+	}
+}
+
+html.tabs-v aside#sidebar:has(> .plugin-mount[data-plugin='yan'] .oc-root) {
 	padding: var(--oc-top) 0 0;
 
 	> nav.tn-vt,
@@ -35,7 +57,6 @@ html.tabs-v aside#sidebar:has(> .plugin-mount[data-plugin='yan'] .oc-root) {
 		-webkit-app-region: drag;
 	}
 
-	/* Tern's update and sign-in buttons float above the foot; --oc-notice tells foot.css to leave them that room. */
 	> .tn-up,
 	> .tn-kick {
 		position: absolute;
@@ -44,18 +65,6 @@ html.tabs-v aside#sidebar:has(> .plugin-mount[data-plugin='yan'] .oc-root) {
 		left: 12px;
 		margin: 0;
 	}
-}
-
-html.tabs-v:is(.lay-rail, .lay-float) aside#sidebar:has(> .plugin-mount[data-plugin='yan'] .oc-root) {
-	--oc-top: calc(var(--tn-rail-top, 0px) / var(--tn-zoom, 1));
-}
-
-html.tabs-v:is(.tn-update, .tn-cloud):is(.lay-studio, .lay-rail, .lay-float) aside#sidebar > .plugin-mount[data-plugin='yan'] {
-	--oc-notice: 40px;
-}
-
-html.tabs-v.tn-update.tn-cloud:is(.lay-studio, .lay-rail, .lay-float) aside#sidebar > .plugin-mount[data-plugin='yan'] {
-	--oc-notice: 72px;
 }
 
 html.tabs-v.tn-update aside#sidebar:has(> .plugin-mount[data-plugin='yan'] .oc-root) > .tn-kick {
@@ -212,187 +221,35 @@ html.tabs-v.tabs-auto.tn-widgets:is(.lay-studio, .lay-rail, .lay-float)
 }
 
 /*
- * Tern's notices stand over the foot of the column, shaped like our card for a waiting chat (`.oc-need`), and over that
- * card while it shows. Tern puts them at the bottom center of the window. Their icon stands in the left padding.
- */
-html.tabs-v aside#sidebar:has(> .plugin-mount[data-plugin='yan'] .oc-root) ~ .toast {
-	--yan-tone: var(--ok);
-	left: 10px;
-	flex-wrap: wrap;
-	gap: 3px 9px;
-	box-sizing: border-box;
-	width: max(calc(var(--vt-w, 254px) - 20px), 210px);
-	height: auto;
-	padding: 11px 12px 11px 38px;
-	border-radius: 12px;
-	box-shadow: 0 8px 28px color-mix(in srgb, var(--yan-tone) 16%, transparent), var(--pop-shadow);
-	font-size: 13px;
-	line-height: 1.4;
-	transform: none;
-
-	&.err {
-		--yan-tone: var(--bad);
-	}
-
-	&.warn {
-		--yan-tone: var(--warn);
-	}
-
-	&.info {
-		--yan-tone: var(--accent);
-	}
-
-	&:not(.swap, .closing) {
-		animation: yan-toast 0.5s cubic-bezier(0.2, 1.35, 0.35, 1) backwards;
-	}
-
-	.ico {
-		color: var(--yan-tone);
-	}
-
-	.toast-sub {
-		flex: 1 0 100%;
-		min-width: 0;
-		overflow-wrap: anywhere;
-		max-width: none;
-		white-space: normal;
-	}
-
-	.toast-act {
-		margin: 4px 0 0;
-	}
-}
-
-@keyframes yan-toast {
-	from {
-		opacity: 0;
-		transform: translateY(22px) scale(0.94);
-	}
-}
-
-@media (prefers-reduced-motion: reduce) {
-	html.tabs-v aside#sidebar:has(> .plugin-mount[data-plugin='yan'] .oc-root) ~ .toast:not(.swap, .closing) {
-		animation: none;
-	}
-}
-
-/*
- * Tern's banners and its waiting cards stand over the foot of the column too, as wide as our own card. These lengths
- * say what is below them: Tern's update and sign-in buttons, its waiting cards (one stack per kind), our card, a toast.
+ * Tern's notices, in the corner chosen on Sidebar settings > Status (`oc-at-…` on our root) and shaped like our card for
+ * a waiting chat (`.oc-need`). From the corner on: Tern's waiting cards, then a toast, then its banners. On the left
+ * they are as wide as the column, between its top row and its foot. CSS can't measure them, so these lengths say how
+ * high each is. In Tern's zoomed elements 100vh is zoomed already, --tn-bar is not.
  */
 html.tabs-v:has(aside#sidebar > .plugin-mount[data-plugin='yan'] .oc-root) {
-	--yan-kick: 0px;
+	/* From the window's lower and upper edge to the first notice. */
+	--yan-lo: calc(var(--tn-wg-height, 0px) + 62px + var(--yan-kick));
+	--yan-hi: calc(var(--oc-top) + 52px);
+	--yan-left: 10px;
+	--yan-right: auto;
+	--yan-w: max(calc(var(--vt-w, 254px) - 20px), 210px);
+	--yan-rise: 22px;
 	--yan-questions: 0px;
 	--yan-approvals: 0px;
 	--yan-plans: 0px;
 	--yan-signins: 0px;
 	--yan-waiting: 0px;
 	--yan-failed: 0px;
-	--yan-card: 0px;
-	--yan-toast: 0px;
 	--yan-needs: calc(
 		var(--yan-questions) + var(--yan-approvals) + var(--yan-plans) + var(--yan-signins) + var(--yan-waiting) +
 			var(--yan-failed)
 	);
-	--yan-foot: calc(var(--tn-wg-height, 0px) + 62px + var(--yan-kick));
-	--yan-over: calc(var(--yan-foot) + var(--yan-needs) + var(--yan-card));
-	--yan-top: calc(var(--tn-bar, 0px) / var(--tn-zoom, 1) + 10px);
-	--yan-w: max(calc(var(--vt-w, 254px) - 20px), 210px);
+	--yan-card: 0px;
+	--yan-toast: 0px;
+	/* Where a toast stands. However much is below it, it and a banner stay inside the window. */
+	--yan-at: min(calc(var(--yan-lo) + var(--yan-needs) + var(--yan-card)), calc(100vh - 260px));
 
-	&:is(.tn-update, .tn-cloud):is(.lay-studio, .lay-rail, .lay-float) {
-		--yan-kick: 40px;
-	}
-
-	&.tn-update.tn-cloud:is(.lay-studio, .lay-rail, .lay-float) {
-		--yan-kick: 72px;
-	}
-
-	&:has(.oc-need) {
-		--yan-card: 120px;
-	}
-
-	&:has(.oc-need-acts) {
-		--yan-card: 156px;
-	}
-
-	/* Room for a toast below the banners: one line, a title with three, or those and a button. */
-	&:has(#banners):has(> body > .toast) {
-		--yan-toast: 50px;
-	}
-
-	&:has(#banners):has(> body > .toast > .toast-sub) {
-		--yan-toast: 104px;
-	}
-
-	&:has(#banners):has(> body > .toast > .toast-act) {
-		--yan-toast: 138px;
-	}
-
-	#banners ~ .toast .toast-sub {
-		display: -webkit-box;
-		-webkit-box-orient: vertical;
-		-webkit-line-clamp: 3;
-		overflow: hidden;
-	}
-
-	.toast {
-		bottom: var(--yan-over);
-	}
-
-	/* The last banner has 10px below it. */
-	#banners {
-		top: auto;
-		right: auto;
-		bottom: calc(var(--yan-over) + var(--yan-toast) - 10px);
-		left: 10px;
-		width: var(--yan-w);
-		transition: bottom 0.3s var(--out);
-	}
-
-	/* The look of our card. Tern builds its edge, contrast and pressed states from these two. */
-	.tn-bn-card,
-	&:not(.tabs-auto) #needs.stage .tn-nd-card {
-		--yan-tone: var(--warn);
-		--plat-r: 12px;
-		--plat-shadow: 0 8px 28px color-mix(in srgb, var(--yan-tone) 16%, transparent), var(--pop-shadow);
-	}
-
-	.tn-bn-card:has(.tn-bn-k.done) {
-		--yan-tone: var(--ok);
-	}
-
-	.tn-bn-card:has(.tn-bn-k.failed),
-	&:not(.tabs-auto) #needs.stage .tn-nd-card:has(.tn-bn-k.failed) {
-		--yan-tone: var(--bad);
-	}
-
-	.tn-bn-card {
-		gap: 11px;
-		padding: 12px;
-	}
-
-	.tn-bn-card:not(.out) {
-		animation: yan-toast 0.5s cubic-bezier(0.2, 1.35, 0.35, 1) backwards;
-	}
-
-	/* A full command, an opened card and an unfolded stack have no known height: notices stand at the top of the column. */
-	&:has(.oc-need-all),
-	&:not(.tabs-auto):has(#needs.stage :is(.tn-nd-stack.open, .tn-nd-card.xp)) {
-		.toast,
-		#banners {
-			top: var(--yan-top);
-			bottom: auto;
-		}
-
-		&:has(> body > .toast) #banners {
-			top: calc(var(--yan-top) + var(--yan-toast));
-		}
-	}
-}
-
-/* A waiting card stays for minutes. With a hidden column it would cover the prompt, so there it keeps Tern's place. */
-html.tabs-v:not(.tabs-auto):has(aside#sidebar > .plugin-mount[data-plugin='yan'] .oc-root) {
-	/* Two lines of title and how long it waits; what failed doesn't wait. */
+	/* One stack per kind: two lines of title and how long it waits; what failed doesn't wait. */
 	&:has(#needs.stage:not(.away) .g-questions) {
 		--yan-questions: 120px;
 	}
@@ -417,13 +274,143 @@ html.tabs-v:not(.tabs-auto):has(aside#sidebar > .plugin-mount[data-plugin='yan']
 		--yan-failed: 96px;
 	}
 
-	/* The list ends above the cards, and keeps half of the column. */
-	aside#sidebar > .plugin-mount[data-plugin='yan'] {
-		--oc-notice: min(calc(var(--yan-kick) + var(--yan-needs)), 45vh);
+	&:has(.oc-need) {
+		--yan-card: 120px;
 	}
 
-	/* A question stands once: Tern's card also takes the answer. Ours stays when it can allow or deny. */
-	&:has(#needs.stage:not(.away) .tn-nd-stack:is(.g-questions, .g-approvals, .g-plans)):not(:has(.oc-need-acts)) {
+	&:has(.oc-need-acts) {
+		--yan-card: 156px;
+	}
+
+	/* One line, a title with three, or those and a button. */
+	&:has(> body > .toast) {
+		--yan-toast: 50px;
+	}
+
+	&:has(> body > .toast > .toast-sub) {
+		--yan-toast: 104px;
+	}
+
+	&:has(> body > .toast > .toast-act) {
+		--yan-toast: 138px;
+	}
+
+	/* The right corners are the window's, over Tern's dock or widget bar. */
+	&:has(.oc-at-br, .oc-at-tr) {
+		--yan-lo: var(--toast-bottom, 12px);
+		--yan-hi: calc(var(--tn-bar, 0px) / var(--tn-zoom, 1) + 12px);
+		--yan-left: auto;
+		--yan-right: 12px;
+		--yan-w: min(344px, calc(100vw - 24px));
+		--yan-card: 0px;
+
+		#needs.stage {
+			border-radius: 20px;
+		}
+	}
+
+	.toast,
+	#banners,
+	#needs.stage {
+		top: auto;
+		right: var(--yan-right);
+		left: var(--yan-left);
+		width: var(--yan-w);
+	}
+
+	.toast {
+		bottom: var(--yan-at);
+	}
+
+	/* The last banner has 10px below it. */
+	#banners {
+		bottom: calc(var(--yan-at) + var(--yan-toast) - 10px);
+		transition: bottom 0.3s var(--out);
+	}
+
+	/* Tern writes the banners' lower edge into its top. */
+	#needs.stage {
+		top: auto !important;
+		bottom: var(--yan-lo);
+	}
+
+	/*
+	 * In a top corner everything hangs from above. From a lower corner a toast and a banner go up there too while the
+	 * height below is unknown: a full command in our card, an opened waiting card, an unfolded stack.
+	 */
+	&:has(.oc-at-tl, .oc-at-tr),
+	&:has(.oc-at-bl .oc-need-all),
+	&:has(#needs.stage :is(.tn-nd-stack.open, .tn-nd-card.xp)) {
+		--yan-at: var(--yan-hi);
+		--yan-rise: -22px;
+
+		.toast {
+			top: var(--yan-at);
+			bottom: auto;
+		}
+
+		#banners {
+			top: calc(var(--yan-at) + var(--yan-toast));
+			bottom: auto;
+		}
+	}
+
+	&:has(.oc-at-tl, .oc-at-tr) {
+		/* A toast and a banner end above our card at the foot. */
+		--yan-at: clamp(
+			var(--yan-hi),
+			calc(var(--yan-hi) + var(--yan-needs)),
+			calc(100vh - var(--yan-lo) - var(--yan-card) - var(--yan-toast) - 68px)
+		);
+
+		#needs.stage {
+			top: var(--yan-hi) !important;
+			bottom: auto;
+		}
+
+		/* Below cards of unknown height is the other end. */
+		&:has(#needs.stage :is(.tn-nd-stack.open, .tn-nd-card.xp)) {
+			--yan-at: calc(var(--yan-lo) + var(--yan-card));
+
+			.toast {
+				top: auto;
+				bottom: var(--yan-at);
+			}
+
+			#banners {
+				top: auto;
+				bottom: calc(var(--yan-at) + var(--yan-toast) - 10px);
+			}
+		}
+	}
+
+	/* A waiting card stays for minutes. With a hidden column it would cover the prompt, so there it keeps Tern's place. */
+	&.tabs-auto:has(.oc-at-bl, .oc-at-tl) {
+		--yan-needs: 0px;
+
+		#needs.stage {
+			--yan-rise: -22px;
+			top: calc(var(--tn-bar, 0px) / var(--tn-zoom, 1) + 10px) !important;
+			right: 12px;
+			bottom: auto;
+			left: auto;
+			width: var(--plat-w);
+		}
+	}
+
+	/* In the column the list makes room for the waiting cards. Four kinds of them fit into a window 700px high. */
+	.oc-at-bl {
+		--oc-notice: min(calc(var(--yan-kick) + var(--yan-needs)), 70vh);
+	}
+
+	.oc-at-tl .oc-nav {
+		margin-bottom: min(var(--yan-needs), 70vh);
+	}
+
+	/* A question stands once: Tern's card also takes the answer. card.luau tells when that card is for the same chat. */
+	&:not(.tabs-auto):has(#needs.stage:not(.away) .tn-nd-stack:is(.g-questions, .g-approvals, .g-plans)):has(
+			:is(.oc-at-bl, .oc-at-tl) .oc-lone
+		) {
 		--yan-card: 0px;
 
 		.oc-need {
@@ -431,63 +418,124 @@ html.tabs-v:not(.tabs-auto):has(aside#sidebar > .plugin-mount[data-plugin='yan']
 		}
 	}
 
-	/* Tern writes the banners' lower edge into its top. */
-	#needs.stage {
-		top: auto !important;
-		right: auto;
-		bottom: var(--yan-foot);
-		left: 10px;
-		width: var(--yan-w);
-
-		.tn-nd-face {
-			gap: 11px;
-			padding: 12px;
-		}
-
-		.tn-nd-t {
-			display: -webkit-box;
-			-webkit-box-orient: vertical;
-			-webkit-line-clamp: 2;
-			overflow: hidden;
-			overflow-wrap: anywhere;
-			white-space: normal;
-			line-height: 17px;
-			text-box: normal;
-		}
-
-		.tn-nd-stack {
-			animation: yan-toast 0.5s cubic-bezier(0.2, 1.35, 0.35, 1) backwards;
-		}
+	/* The look of our card. Tern builds its edge, contrast and pressed states from these two. */
+	.tn-bn-card,
+	#needs.stage .tn-nd-card {
+		--yan-tone: var(--warn);
+		--plat-r: 12px;
+		--plat-shadow: 0 8px 28px color-mix(in srgb, var(--yan-tone) 16%, transparent), var(--pop-shadow);
 	}
 
-	/* An unfolded stack stands on a ground of its own, and scrolls below the top of the column. */
+	.tn-bn-card:has(.tn-bn-k.done) {
+		--yan-tone: var(--ok);
+	}
+
+	.tn-bn-card:has(.tn-bn-k.failed),
+	#needs.stage .tn-nd-card:has(.tn-bn-k.failed) {
+		--yan-tone: var(--bad);
+	}
+
+	.tn-bn-card,
+	#needs.stage .tn-nd-face {
+		gap: 11px;
+		padding: 12px;
+	}
+
+	#needs.stage .tn-nd-t {
+		display: -webkit-box;
+		-webkit-box-orient: vertical;
+		-webkit-line-clamp: 2;
+		overflow: hidden;
+		overflow-wrap: anywhere;
+		white-space: normal;
+		line-height: 17px;
+		text-box: normal;
+	}
+
+	/* An unfolded stack scrolls between both ends, on a ground of its own. */
 	#needs.stage:has(.tn-nd-stack.open) {
-		bottom: calc(var(--yan-foot) - 10px);
-		left: 0;
 		box-sizing: border-box;
 		width: calc(var(--yan-w) + 20px);
-		max-height: calc((100vh - var(--tn-bar, 0px)) / var(--tn-zoom, 1) - var(--yan-foot));
-		padding: 10px;
+		max-height: calc(100vh - var(--yan-hi) - var(--yan-lo) + 16px);
+		margin: -8px -10px;
+		padding: 8px 10px;
 		overflow: hidden auto;
 		background: var(--bg-1);
 		pointer-events: auto;
 	}
-}
 
-/* Tern writes the banners' lower edge into its top, but no banner stands above the cards there. */
-html.tabs-v.tabs-auto:has(aside#sidebar > .plugin-mount[data-plugin='yan'] .oc-root) #needs.stage {
-	top: calc(var(--tn-bar, 38px) / var(--tn-zoom, 1) + 10px) !important;
-}
+	/* Its icon stands in the left padding. */
+	.toast {
+		--yan-tone: var(--ok);
+		flex-wrap: wrap;
+		gap: 3px 9px;
+		box-sizing: border-box;
+		height: auto;
+		padding: 11px 12px 11px 38px;
+		border-radius: 12px;
+		box-shadow: 0 8px 28px color-mix(in srgb, var(--yan-tone) 16%, transparent), var(--pop-shadow);
+		font-size: 13px;
+		line-height: 1.4;
+		transform: none;
 
-@media (prefers-reduced-motion: reduce) {
-	html.tabs-v:has(aside#sidebar > .plugin-mount[data-plugin='yan'] .oc-root) {
+		&.err {
+			--yan-tone: var(--bad);
+		}
+
+		&.warn {
+			--yan-tone: var(--warn);
+		}
+
+		&.info {
+			--yan-tone: var(--accent);
+		}
+
+		.ico {
+			color: var(--yan-tone);
+		}
+
+		.toast-sub {
+			flex: 1 0 100%;
+			min-width: 0;
+			overflow-wrap: anywhere;
+			max-width: none;
+			white-space: normal;
+		}
+
+		.toast-act {
+			margin: 4px 0 0;
+		}
+	}
+
+	#banners ~ .toast .toast-sub {
+		display: -webkit-box;
+		-webkit-box-orient: vertical;
+		-webkit-line-clamp: 3;
+		overflow: hidden;
+	}
+
+	.toast:not(.swap, .closing),
+	.tn-bn-card:not(.out),
+	#needs.stage .tn-nd-stack {
+		animation: yan-notice 0.5s cubic-bezier(0.2, 1.35, 0.35, 1) backwards;
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.toast:not(.swap, .closing),
 		.tn-bn-card:not(.out),
-		&:not(.tabs-auto) #needs.stage .tn-nd-stack {
+		#needs.stage .tn-nd-stack {
 			animation: none;
 		}
 
 		#banners {
 			transition: none;
 		}
+	}
+}
+
+@keyframes yan-notice {
+	from {
+		opacity: 0;
+		transform: translateY(var(--yan-rise)) scale(0.94);
 	}
 }

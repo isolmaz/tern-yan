@@ -43,6 +43,7 @@ local EMPTY = {
 		ice = true,
 		iceAt = "normal",
 		warn = true,
+		noticeAt = "bl",
 		resume = false,
 		peek = true,
 		peekMore = false,
@@ -165,7 +166,7 @@ local function draw(root)
 		end
 		return
 	end
-	local class = "oc-root"
+	local class = "oc-root oc-at-" .. m.opts.noticeAt
 	if m.opts.dense then
 		class ..= " oc-dense"
 	end

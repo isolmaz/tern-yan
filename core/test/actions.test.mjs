@@ -281,6 +281,7 @@ test("a rename keeps omp's icon and code, unless the new name brings its own", (
   assert.deepEqual([icon, title], ["🎵", "Louder"]);
   assert.equal(run(input, "rename", "a", "🐛 FIX: Loop").state.names.a, "🐛 FIX: Loop");
   assert.equal(run(input, "rename", "tab:8", "").effects[0].name, "");
+  assert.equal(Array.from(run(input, "rename", "a", "x".repeat(300)).state.names.a).length, 200);
 });
 
 test("color and lock show before Tern confirms them", () => {
