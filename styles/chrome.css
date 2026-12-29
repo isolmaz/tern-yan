@@ -429,10 +429,16 @@ html.tabs-v:has(aside#sidebar > .plugin-mount[data-plugin='yan'] .oc-root) {
 
 	/*
 	 * In the column a question stands once, on our card; card.luau tells when Tern's is for the same chat. omp takes a
-	 * reply typed on Tern's card for its first option.
+	 * reply typed on Tern's card for its first option. A second card is of a program our model does not know.
 	 */
 	&:not(.tabs-auto):has(#needs.stage:not(.away) .tn-nd-stack:is(.g-questions, .g-approvals, .g-plans)):has(
 			:is(.oc-at-bl, .oc-at-tl) .oc-lone
+		):not(:has(#needs.stage .tn-nd-stack:is(.g-questions, .g-approvals, .g-plans) .tn-nd-card ~ .tn-nd-card)):not(
+			:has(
+				#needs.stage
+					.tn-nd-stack:is(.g-questions, .g-approvals, .g-plans)
+					~ .tn-nd-stack:is(.g-questions, .g-approvals, .g-plans)
+			)
 		) {
 		--yan-questions: 0px;
 		--yan-approvals: 0px;
