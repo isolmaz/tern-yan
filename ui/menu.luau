@@ -357,7 +357,9 @@ function KINDS.chat(list, s)
 		if not open then
 			item(list, "path", "copy", c.t("menu.chatPath"), { run = pick(c, "copyPath", id) })
 		end
-		item(list, "hide", "eye-off", c.t("menu.hide"), { run = pick(c, "hide", id) })
+		if not chat.hidden then
+			item(list, "hide", "eye-off", c.t("menu.hide"), { run = pick(c, "hide", id) })
+		end
 	end
 	if open then
 		line(list)
@@ -465,14 +467,17 @@ local SUBS = {
 	end,
 	move = function(list, s)
 		local c = list.c
-		item(list, "up", "arrow-up", c.t("menu.up"), {
-			hint = chord(c, "move", 1),
-			run = pick(c, "tab", s.id, "move:up"),
-		})
-		item(list, "down", "arrow-down", c.t("menu.down"), {
-			hint = chord(c, "move", 2),
-			run = pick(c, "tab", s.id, "move:down"),
-		})
+		local chat = c.m.chats[s.id]
+		if chat and not chat.hidden and not chat["until"] then
+			item(list, "up", "arrow-up", c.t("menu.up"), {
+				hint = chord(c, "move", 1),
+				run = pick(c, "tab", s.id, "move:up"),
+			})
+			item(list, "down", "arrow-down", c.t("menu.down"), {
+				hint = chord(c, "move", 2),
+				run = pick(c, "tab", s.id, "move:down"),
+			})
+		end
 		item(list, "session", "layers", c.m.words.labels.move_pane_to_session, { run = pick(c, "tab", s.id, "move:session") })
 		item(list, "window", "square", c.m.words.labels.move_tab_to_window, { run = pick(c, "tab", s.id, "move:window") })
 	end,

@@ -141,7 +141,7 @@ function sleeps(nap, st, now, opts) {
 const rank = (row) => row.st === "wait" ? 0 : row.open ? 1 : 2;
 const byActivity = (a, b) => b.activity - a.activity || (a.id < b.id ? -1 : 1);
 const byRecent = (a, b) => rank(a) - rank(b) || byActivity(a, b);
-const byTitle = (titles) => (a, b) => titles.compare(a.title ?? "", b.title ?? "") || byActivity(a, b);
+const byTitle = (titles) => (a, b) => titles.compare(a.name, b.name) || byActivity(a, b);
 const byProjectName = (titles) => (a, b) => titles.compare(a.name, b.name) || (a.id < b.id ? -1 : 1);
 const byProjectActivity = (titles) => (a, b) => b.activity - a.activity || byProjectName(titles)(a, b);
 
@@ -149,6 +149,15 @@ const byProjectActivity = (titles) => (a, b) => b.activity - a.activity || byPro
 function byHand(order, fallback) {
   const at = new Map(order.map((id, i) => [id, i]));
   return (a, b) => (at.get(a.id) ?? -1) - (at.get(b.id) ?? -1) || fallback(a, b);
+}
+
+// One emoji, or one glyph of a Nerd Font; its power symbols lie outside the private use area.
+const HEAD = /^(\p{RGI_Emoji}|\p{Extended_Pictographic}\ufe0e?|\p{Co}|[\u23fb-\u23fe\u2b58]) [\p{Lu}\d]+: (?=\S)/v;
+
+/** omp can head a title with an icon and a short code, as in "🎵 TUNE: Sound levels". `name` is what follows that `head`. */
+export function splitTitle(title = "") {
+  const [head = "", icon] = HEAD.exec(title) ?? [];
+  return { head, icon, name: title.slice(head.length) };
 }
 
 /** Every chat with its status, place and levels, plus the sorted groups. `buildModel` prints it, actions read it. */
@@ -169,6 +178,7 @@ export function survey(input) {
   };
 
   const enter = (row, tab) => {
+    ({ icon: row.icon, name: row.name } = splitTitle(row.title));
     if (tab) {
       row.tab = tab.id;
       if (tab.color) row.color = tab.color;
@@ -239,7 +249,7 @@ export function survey(input) {
     if (taken.has(tab.id) || !(opts.terms || agentTabs.has(tab.id))) continue;
     const p = tab.cwd && !tab.remote ? projectAround(tab.cwd) : undefined;
     const row = {
-      id: `tab:${tab.id}`, title: tab.name || tab.title || tab.program || "Terminal", st: "idle", prof: "default", term: true,
+      id: `tab:${tab.id}`, title: tab.name || tab.title || tab.program || "Terminal", st: "idle", prof: "default", term: true, what: tab.what,
       cwd: tab.cwd ?? input.home, kind: p ? "project" : "loose", open: true, elsewhere: false, activity: 0, age: 0, subs: 0, cost: 0,
     };
     if (p) row.p = p;
@@ -302,6 +312,8 @@ export function survey(input) {
     rows, groups, projects,
     profile: defaultProfile(state, profiles),
     pins: state.pins.map((id) => rows.get(id)).filter((row) => row?.listed),
+    // Hidden and snoozed ones too: a chat that is open can always be found here.
+    open: all.filter((row) => row.open).sort(byRecent),
     snoozed: all.filter((row) => row.asleep && !row.hidden).sort((a, b) => (a.nap.until === "reply") - (b.nap.until === "reply") || a.nap.until - b.nap.until || byActivity(a, b)),
     attention: ATTENTION.map((st) => ({ st, rows: listed.filter((row) => row.st === st) })),
     frozen: listed.filter((row) => row.cold === 3 && !awake.has(row.tab)),
@@ -331,11 +343,13 @@ export function tabOrder(view, win) {
 
 function printChat(row, now) {
   const chat = { id: row.id, st: row.st, prof: row.prof };
-  if (row.title) chat.title = row.title;
+  if (row.name) chat.title = row.name;
+  if (row.icon) chat.icon = row.icon;
   if (row.p) chat.p = row.p;
   if (row.pname) chat.pname = row.pname;
   chat.age = row.age;
   if (row.term) chat.term = true;
+  if (row.what) chat.what = row.what;
   if (row.open) chat.tab = row.tab;
   if (row.color) chat.color = row.color;
   if (row.locked) chat.locked = true;
@@ -350,6 +364,7 @@ function printChat(row, now) {
   if (row.hot) chat.hot = row.hot;
   if (row.cold) chat.cold = row.cold;
   if (row.pin) chat.pin = true;
+  if (row.hidden) chat.hidden = true;
   if (row.asleep) chat.until = row.nap.until === "reply" ? -1 : Math.ceil((row.nap.until - now) / MINUTE);
   if (row.kind === "missing") chat.missing = true;
   return chat;
@@ -406,6 +421,7 @@ export function buildModel(input, view = survey(input)) {
   if (view.sel) model.sel = refer([view.sel.id])[0];
   model.chats = chats;
   model.pins = idsOf(view.pins);
+  model.open = idsOf(view.open);
   model.projects = view.projects.filter((p) => !state.hideProjects[p.id] && p.rows.some((row) => !row.hidden)).map((p) => {
     const sum = { wait: 0, err: 0, done: 0, work: 0 };
     for (const { st } of p.list) if (st in sum) sum[st]++;
@@ -423,7 +439,12 @@ export function buildModel(input, view = survey(input)) {
     groups: view.attention.filter((group) => group.rows.length).map(({ st, rows }) => ({ st, ids: idsOf(rows) })),
   };
   const need = view.attention[0].rows.find((row) => row !== view.sel);
-  if (need) model.need = need.id;
+  if (need) {
+    model.need = need.id;
+    // Tern has a card for every waiting pane but the one on screen. With just one, that card is for this chat.
+    const asking = input.win.agents.filter((agent) => agent.state === "waiting_input" && agent.pane !== input.win.focusedPane);
+    if (asking.length === 1 && asking[0].pane === need.pane) model.lone = true;
+  }
   const { q } = state.view;
   if (q) {
     const wanted = fold(q), hits = [...view.rows.values()].filter((row) => fold(`${row.title ?? ""} ${row.pname ?? ""}`).includes(wanted)).sort(byRecent);

@@ -273,6 +273,17 @@ test("rename shows at once and renames the tab of an open chat", () => {
   unchanged(input, "rename", "a", "  ");
 });
 
+test("a rename keeps omp's icon and code, unless the new name brings its own", () => {
+  const input = world({ chats: [{ id: "a", tab: 1, title: "🎵 TUNE: Levels" }], terms: [{ id: 8, name: "🎵 TUNE: Copy", cwd: ORBIT }] });
+  const { state, effects } = run(input, "rename", "a", "Louder");
+  assert.deepEqual([state.names, effects[0].name], [{ a: "🎵 TUNE: Louder" }, "🎵 TUNE: Louder"]);
+  const { icon, title } = after(input, state).chats.a;
+  assert.deepEqual([icon, title], ["🎵", "Louder"]);
+  assert.equal(run(input, "rename", "a", "🐛 FIX: Loop").state.names.a, "🐛 FIX: Loop");
+  assert.equal(run(input, "rename", "tab:8", "").effects[0].name, "");
+  assert.equal(Array.from(run(input, "rename", "a", "x".repeat(300)).state.names.a).length, 200);
+});
+
 test("color and lock show before Tern confirms them", () => {
   const input = world({ chats: [{ id: "a", tab: 1, color: "red" }, { id: "b" }] });
   const blue = run(input, "color", "a", "blue");
@@ -375,6 +386,7 @@ test("opt takes only known values", () => {
   assert.equal(run(input, "opt", "dense", "true").state.opts.dense, true);
   assert.equal(run(input, "opt", "age", "0").state.opts.age, false);
   assert.equal(run(input, "opt", "fireAt", "late").state.opts.fireAt, "late");
+  assert.equal(run(input, "opt", "noticeAt", "tr").state.opts.noticeAt, "tr");
   const limit = run(input, "opt", "limit", "-1").state;
   assert.deepEqual([limit.opts.limit, limit.view.more], [-1, {}]);
   assert.deepEqual(run(input, "opt", "native", "1").effects, [{ op: "native", on: true }]);

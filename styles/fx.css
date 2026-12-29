@@ -1022,9 +1022,19 @@
 	color: var(--oc-fc);
 }
 
+/* In right-to-left the frost branch lies behind the icon at every level. */
+.oc-hot2 > .oc-topic,
+.oc-hot3 > .oc-topic,
+.oc-cold3 > .oc-topic,
+.oc-rtl .oc-cold > .oc-topic {
+	color: var(--oc-1);
+}
+
 .oc-hot2 .oc-lbl,
 .oc-hot2 .oc-l2,
 .oc-hot2 .oc-hc,
+.oc-hot2 > .oc-topic,
+.oc-hot3 > .oc-topic,
 .oc-hot3 .oc-lbl,
 .oc-hot3 .oc-l2,
 .oc-hot3 .oc-hc {
@@ -1166,6 +1176,7 @@
 	color: #f2fbff;
 }
 
+.oc-cold3 > .oc-topic,
 .oc-cold3 .oc-lbl,
 .oc-cold3 .oc-l2,
 .oc-cold3 .oc-end {
@@ -1573,8 +1584,8 @@
 	background: conic-gradient(
 		from 0deg,
 		transparent 58%,
-		color-mix(in srgb, var(--oc-ask) 30%, transparent) 76%,
-		var(--oc-ask) 92%,
+		color-mix(in srgb, var(--accent) 30%, transparent) 76%,
+		var(--accent) 92%,
 		#fff 95%,
 		transparent 97%
 	);
@@ -1588,7 +1599,7 @@
 	border-radius: calc(var(--r-card) - 1.2px);
 	background: radial-gradient(
 		220px 110px at 0% 0%,
-		color-mix(in srgb, var(--oc-ask) 15%, var(--bg-4)),
+		color-mix(in srgb, var(--accent) 15%, var(--bg-4)),
 		var(--bg-4)
 	);
 }

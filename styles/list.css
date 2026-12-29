@@ -186,6 +186,7 @@
 	animation: oc-swap 0.22s var(--out);
 }
 
+.oc-panes.oc-swap.oc-view-open,
 .oc-panes.oc-swap.oc-view-bell {
 	--oc-from: 10px;
 }
@@ -350,6 +351,49 @@
 .oc-fold:focus-visible > .oc-chev,
 .oc-chev:not(.oc-open) {
 	opacity: 1;
+}
+
+.oc-sec:has(> .oc-opens) > .oc-fold {
+	flex: 0 1 auto;
+}
+
+/* The room of the chevron, so Open stands in the same place in every view. */
+.oc-sec:has(> .oc-opens) > .oc-fold:not(:has(> .oc-chev)) {
+	padding-inline-end: 17px;
+}
+
+.oc-opens {
+	display: flex;
+	flex: none;
+	align-items: center;
+	gap: 5px;
+	height: 24px;
+	margin-inline-start: 10px;
+	font-size: 12.5px;
+	font-weight: 600;
+	letter-spacing: 0.005em;
+	white-space: nowrap;
+	color: var(--oc-4);
+	transition: color 0.1s;
+}
+
+.oc-opens:hover {
+	color: var(--oc-1);
+}
+
+.oc-opens.oc-on {
+	box-shadow: 0 2px 0 var(--accent);
+	color: var(--oc-1);
+}
+
+.oc-sec:has(> .oc-opens.oc-on) > .oc-fold:not(:hover) {
+	color: var(--oc-4);
+}
+
+.oc-opens-n {
+	font-size: 11.5px;
+	font-weight: 450;
+	font-variant-numeric: tabular-nums;
 }
 
 /* In a wide font the button gives way, not the heading. */
@@ -552,6 +596,27 @@
 	}
 }
 
+.oc-row.oc-iconed {
+	grid-template-columns: auto minmax(0, 1fr) auto auto;
+}
+
+/* omp's icon of the chat, or what a plain tab shows. Without either it keeps the titles in line. */
+.oc-topic {
+	display: grid;
+	place-items: center;
+	width: 18px;
+	height: 32px;
+	margin-inline-end: 8px;
+	font-size: 15px;
+	line-height: 1;
+	color: var(--oc-3);
+}
+
+.oc-topic > .oc-ico {
+	width: 15px;
+	height: 15px;
+}
+
 /* Under the effect layer `fx.row` puts at -1. */
 .oc-pill {
 	position: absolute;
@@ -654,6 +719,19 @@
 	display: flex;
 	align-items: center;
 	gap: 9px;
+}
+
+.oc-tag {
+	max-width: 104px;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+@container oc (max-width: 276px) {
+	.oc-tag {
+		max-width: 60px;
+	}
 }
 
 .oc-hv {
@@ -874,6 +952,7 @@
 }
 
 .oc-dense .oc-t,
+.oc-dense .oc-topic,
 .oc-dense .oc-end,
 .oc-dense .oc-slot {
 	height: 26px;

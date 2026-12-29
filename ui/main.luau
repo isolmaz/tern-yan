@@ -28,6 +28,7 @@ local EMPTY = {
 		projSort = "manual",
 		terms = true,
 		gone = true,
+		icons = false,
 		bg = true,
 		confirm = true,
 		wake = true,
@@ -42,6 +43,7 @@ local EMPTY = {
 		ice = true,
 		iceAt = "normal",
 		warn = true,
+		noticeAt = "bl",
 		resume = false,
 		peek = true,
 		peekMore = false,
@@ -53,6 +55,7 @@ local EMPTY = {
 	accounts = {},
 	chats = {},
 	pins = {},
+	open = {},
 	projects = {},
 	loose = { ids = {}, more = 0 },
 	missing = { ids = {}, more = 0, total = 0, open = false },
@@ -81,7 +84,7 @@ local heard: number? = nil
 local c: any = {
 	k = kit,
 	NIL = NIL,
-	s = { find = false, q = "", bell = false, fx = {} },
+	s = { find = false, q = "", bell = false, opens = false, fx = {} },
 }
 
 function c.t(key: string, args: { [string]: any }?): string
@@ -163,7 +166,7 @@ local function draw(root)
 		end
 		return
 	end
-	local class = "oc-root"
+	local class = "oc-root oc-at-" .. m.opts.noticeAt
 	if m.opts.dense then
 		class ..= " oc-dense"
 	end

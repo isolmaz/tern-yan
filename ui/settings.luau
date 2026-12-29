@@ -159,6 +159,7 @@ function FILL.look(c, page)
 		{ "always", c.t("menu.tag.always") },
 		{ "off", c.t("menu.tag.off") },
 	})
+	switch(c, rows, "icons", c.t("menu.opt.icons.text"))
 	switch(c, rows, "age")
 	switch(c, rows, "colors", c.t("menu.opt.colors.text"))
 	local lines = cards(c, page, "lines")
@@ -228,6 +229,12 @@ function FILL.state(c, page)
 	switch(c, card, "confirm")
 	switch(c, card, "wake")
 	switch(c, card, "warn", c.t("menu.opt.warn.text"), nil, { p = c.pct(90) })
+	choice(c, card, "noticeAt", nil, {
+		{ "bl", c.t("menu.corner.bl") },
+		{ "tl", c.t("menu.corner.tl") },
+		{ "br", c.t("menu.corner.br") },
+		{ "tr", c.t("menu.corner.tr") },
+	})
 	switch(c, card, "resume", c.t("menu.opt.resume.text"))
 end
 

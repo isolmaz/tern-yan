@@ -12,6 +12,8 @@ local SUMMARY = table.freeze({
 	table.freeze({ id = "", st = "work" }),
 })
 
+local TAB_ICON = table.freeze({ git = "git-branch", file = "file", files = "folder", browser = "globe" })
+
 local FLIP = table.freeze({ flip = 260, exit = 140 })
 local GLIDE = table.freeze({ flip = 380, bounce = 0.2 })
 local GLIDE_MS = 420
@@ -193,6 +195,9 @@ local function glide()
 	end)
 end
 
+local DOUBLE_MS = 500
+local opened: string? = nil
+
 local function openChat(id: string)
 	local chat = c.m.chats[id]
 	if chat.missing and not chat.tab then
@@ -271,7 +276,14 @@ local ROW_ON = table.freeze({
 			c.set({ menu = { kind = "chat", id = id, at = node.key, x = ev.x, y = ev.y } })
 		elseif what == "close" then
 			closeChat(id)
-		elseif what ~= "name" then
+		elseif what ~= "name" and (not opened or opened == id) then
+			-- A chat that opens moves up, so the second half of a double click lands on the row that took its place.
+			if not opened and not c.m.chats[id].tab then
+				opened = id
+				c.ui.after(DOUBLE_MS, function()
+					opened = nil
+				end)
+			end
 			openChat(id)
 		end
 	end,
@@ -605,10 +617,11 @@ local function drawRow(parent, id: string, look)
 		then chat.pname or c.t(if chat.missing then "list.missing" else "list.noProject")
 		else nil
 	local says = speaks(chat)
-	local tag = if not chat.term and (opts.tag == "always" or (opts.tag == "diff" and chat.prof ~= m.profile))
-		then chat.prof
+	local tag = if look.beside
+		then chat.pname
+		elseif not chat.term and (opts.tag == "always" or (opts.tag == "diff" and chat.prof ~= m.profile)) then chat.prof
 		else nil
-	local when = ageOf(chat, look.asleep)
+	local when = if look.beside then nil else ageOf(chat, look.asleep)
 
 	local class = "oc-row " .. fx.rowClass(c, chat)
 	if sel then
@@ -625,6 +638,9 @@ local function drawRow(parent, id: string, look)
 	if chat.pin then
 		class ..= " oc-pin"
 	end
+	if opts.icons then
+		class ..= " oc-iconed"
+	end
 
 	local status = if live then c.t("list." .. st) else nil
 	local label = title
@@ -633,6 +649,8 @@ local function drawRow(parent, id: string, look)
 	end
 	if where then
 		label ..= ", " .. where
+	elseif look.beside and tag then
+		label ..= ", " .. tag
 	end
 	local drag = nil
 	if look.drag then
@@ -661,6 +679,7 @@ local function drawRow(parent, id: string, look)
 	local dep = table.concat({
 		stamp,
 		class,
+		chat.icon or chat.what or "",
 		title,
 		where or "",
 		if says then "says" else "",
@@ -697,6 +716,12 @@ local function drawRow(parent, id: string, look)
 		kit.el(node, "mark", "i", { class = "oc-mark" })
 	end
 
+	if opts.icons then
+		local icon = kit.el(node, "icon", "span", { class = "oc-topic", text = chat.icon, ["aria-hidden"] = "true" })
+		if chat.term and not chat.icon then
+			c.icon(icon, "mark", TAB_ICON[chat.what] or "terminal")
+		end
+	end
 	local body = kit.el(node, "body", "span", { class = "oc-b" })
 	local head = kit.el(body, "head", "span", { class = "oc-t" })
 	if naming then
@@ -767,7 +792,7 @@ local function drawRow(parent, id: string, look)
 
 	if live then
 		fx.glyph(c, kit.el(node, "slot", "span", { class = "oc-slot", title = status }), "mark", chat)
-	elseif chat.term then
+	elseif chat.term and not opts.icons then
 		c.icon(kit.el(node, "slot", "span", { class = "oc-slot" }), "mark", "terminal")
 	end
 end
@@ -1031,12 +1056,71 @@ local function heightOf(id: string): number?
 	return c.m.sections[id].h
 end
 
+local opensKey: string? = nil
+
+local function showOpen(on: boolean)
+	c.set({ opens = on })
+	-- The button stands in another place in the other view. This does nothing while a terminal has the focus.
+	if opensKey then
+		c.ui.focus(opensKey)
+	end
+end
+
+local TOPICS_KEYS = table.freeze({ down = "rows" })
+
+-- The heading beside Pinned that leaves only what is open in a tab.
+local function drawOpens(head)
+	local on = view == "open"
+	local button = kit.el(head, "opens", "button", {
+		type = "button",
+		class = if on then "oc-opens oc-on" else "oc-opens",
+		["aria-pressed"] = tostring(on),
+		on = {
+			click = function()
+				showOpen(not on)
+			end,
+		},
+	})
+	opensKey = button.key
+	kit.el(button, "name", "span", { text = c.t("list.open") })
+	kit.el(button, "n", "span", { class = "oc-opens-n", text = c.num(#c.m.open) })
+end
+
+-- Holds the place of the Pinned heading where that section is not drawn.
+local function drawTopics(root)
+	local head = kit.el(root, "topics", "div", {
+		class = "oc-sec",
+		keys = TOPICS_KEYS,
+		on = {
+			shortcut = function()
+				if stops[1] then
+					goTo(stops[1])
+				end
+			end,
+		},
+	})
+	local on = view == "open"
+	kit.el(head, "pinned", "button", {
+		type = "button",
+		class = "oc-fold",
+		text = c.t("list.pinned"),
+		disabled = not on,
+		on = {
+			click = function()
+				showOpen(false)
+			end,
+		},
+	})
+	drawOpens(head)
+end
+
 local PINNED_ROWS = table.freeze({ drag = true, where = true, pill = "pin" })
 local LOOSE_ROWS = table.freeze({ drag = true, pill = "loose" })
 
 local function drawPinned(list)
 	local sections = c.m.sections
-	local pane, _, scroll = drawPane("pin", c.t("list.pinned"), list)
+	local pane, head, scroll = drawPane("pin", c.t("list.pinned"), list)
+	drawOpens(head)
 	if scroll then
 		drawRows(scroll, "rows", list.ids, PINNED_ROWS, list)
 	end
@@ -1152,6 +1236,8 @@ local function drawAll(root)
 	local class = "oc-panes"
 	if #pins.ids > 0 then
 		class ..= " oc-pins"
+	else
+		drawTopics(root)
 	end
 	local pinned = if sections.pin.shut then nil else heightOf("pin")
 	local fixed = if sections.proj.shut then nil else heightOf("proj")
@@ -1217,6 +1303,18 @@ local function drawSearch(root, search)
 		kit.el(scroll, "empty", "div", { class = "oc-empty", text = c.t("list.noResults") })
 	else
 		drawRows(scroll, "rows", settle("?" .. search.q, search.ids), FOUND_ROWS)
+	end
+end
+
+local OPEN_ROWS = table.freeze({ beside = true, pill = "one" })
+
+local function drawOpen(root)
+	drawTopics(root)
+	local scroll = drawOne(root, "open")
+	if #c.m.open == 0 then
+		kit.el(scroll, "empty", "div", { class = "oc-empty", text = c.t("list.noOpen") })
+	else
+		drawRows(scroll, "rows", settle("#open", c.m.open), OPEN_ROWS)
 	end
 end
 
@@ -1372,7 +1470,7 @@ function list.render(context, parent)
 	end
 
 	local search = if s.find and s.q ~= "" then m.search else nil
-	local kind = if search then "search" elseif s.bell then "bell" else "all"
+	local kind = if search then "search" elseif s.bell then "bell" elseif s.opens then "open" else "all"
 	if kind ~= view then
 		swapped = view ~= nil
 		view, shown, held, sizing = kind, nil, {}, nil
@@ -1418,6 +1516,8 @@ function list.render(context, parent)
 		drawSearch(root, search)
 	elseif kind == "bell" then
 		drawAttention(root)
+	elseif kind == "open" then
+		drawOpen(root)
 	else
 		drawAll(root)
 	end

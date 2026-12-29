@@ -7,11 +7,11 @@ const LOCK_STALE = 2000;
 const LOCK_TRIES = 250;
 
 export const OPTS = {
-  dense: false, age: true, tag: "diff", ask: true, subs: true, colors: true,
+  dense: false, age: true, icons: false, tag: "diff", ask: true, subs: true, colors: true,
   limit: 5, chatSort: "recent", projSort: "manual",
   terms: true, gone: true, bg: true, confirm: true, wake: true, native: false,
   fxAll: true, fxState: true, fxColor: true, fire: true, fireProj: true, fireBy: "pace", fireAt: "normal",
-  ice: true, iceAt: "normal", warn: true, resume: false,
+  ice: true, iceAt: "normal", warn: true, noticeAt: "bl", resume: false,
   peek: true, peekMore: false, peekSays: true, peekFx: "full", peekAt: "normal",
 };
 
@@ -19,6 +19,7 @@ const CHOICES = {
   tag: ["diff", "always", "off"], limit: [0, 3, 5, 10, -1],
   chatSort: ["recent", "az", "manual"], projSort: ["manual", "recent", "az"],
   fireBy: ["pace", "since"], fireAt: ["early", "normal", "late"], iceAt: ["early", "normal", "late"],
+  noticeAt: ["bl", "tl", "br", "tr"],
   peekFx: ["full", "calm", "off"], peekAt: ["fast", "normal", "slow"],
 };
 

@@ -58,6 +58,9 @@ local retry: TimerHandle? = nil
 local failures: { number } = {}
 local fresh = false -- no model has come from the running core yet
 
+-- Kinds of panes whose tab gets an icon of its own.
+local ICONED = table.freeze({ git = true, file = true, files = true, browser = true })
+
 local mounted = false
 local broken = false -- the bundle failed; only the user mounts it again
 local chosen: boolean? = nil -- true: the user asked this window for Tern's own list, false: for ours
@@ -218,6 +221,12 @@ local function readLive(cx: WindowCx): (any, boolean)
 	local tabOf, busyIn = {}, {}
 	for _, pane in cx.session:panes() do
 		tabOf[pane.pane] = pane.tab
+		local row = pane.tab and rowOf[pane.tab]
+		if row then
+			-- A tab with panes of different kinds is none of them.
+			local what = if ICONED[pane.kind or ""] then pane.kind else ""
+			row.what = if row.what == nil or row.what == what then what else ""
+		end
 		if pane.busy and pane.tab then
 			busyIn[pane.pane] = rowOf[pane.tab]
 		end

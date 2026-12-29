@@ -205,7 +205,7 @@
 	overflow: clip;
 	border-radius: var(--r-card);
 	background: var(--fill-4);
-	box-shadow: 0 8px 28px color-mix(in srgb, var(--oc-ask) 12%, transparent);
+	box-shadow: 0 8px 28px color-mix(in srgb, var(--accent) 12%, transparent);
 	transition: transform 0.2s var(--out);
 }
 
@@ -270,7 +270,7 @@
 }
 
 .oc-need-yes {
-	color: var(--warn-ink);
+	color: var(--accent-ink);
 	font-weight: 550;
 }
 
@@ -299,7 +299,7 @@
 	flex: none;
 	gap: 4px;
 	font-weight: 500;
-	color: var(--warn-ink);
+	color: var(--accent-ink);
 }
 
 .oc-need-go::after {
