@@ -45,12 +45,14 @@ function slot(title) {
 const header = (id, extra) =>
 	line({ type: "session", version: 3, id, timestamp: stamp(NOW - 60 * MINUTE), cwd: CWD, ...extra });
 
+/** A message keeps its id and time in a copy, so here the time makes the id. */
 const ask = (at, text = "hello") =>
-	line({ type: "message", timestamp: stamp(at), message: { role: "user", content: [{ type: "text", text }] } });
+	line({ type: "message", id: `m${at}`, timestamp: stamp(at), message: { role: "user", content: [{ type: "text", text }] } });
 
 const answer = (at, total, provider = "anthropic") =>
 	line({
 		type: "message",
+		id: `m${at}`,
 		timestamp: stamp(at),
 		message: { role: "assistant", content: [], provider, model: "m", usage: { cost: { total } }, stopReason: "stop" },
 	});
@@ -95,6 +97,7 @@ test("lists the chats of every profile that has an agent folder", async (t) => {
 	assert.deepEqual(index.sessions.get("a"), {
 		id: "a",
 		file: first,
+		parts: [{ id: "a", file: first }],
 		prof: "default",
 		cwd: CWD,
 		title: "First",
@@ -329,6 +332,213 @@ test("a chat copied to another profile stays when one of the two files goes", as
 	rmSync(other);
 	assert.equal(await index.refresh(NOW), true);
 	assert.equal(index.sessions.size, 0);
+});
+
+/** The copy omp makes of the chat `old`, `ago` minutes before NOW. `records` start with the ones it took over. */
+const copyOf = (old, id, ago, records) =>
+	slot(id) + header(id, { timestamp: stamp(NOW - ago * MINUTE), parentSession: old, continuationOf: old }) + records;
+
+/** Each chat of the list with the ids of its files, newest first. */
+const families = (index) =>
+	Object.fromEntries([...index.sessions].map(([id, { parts }]) => [id, parts.map((part) => part.id)]).sort());
+
+test("a chat and the copies that continue it are one chat under the first id", async (t) => {
+	const { ompHome, cacheFile, index, chatFile } = setup(t);
+	const first = ask(NOW - 50 * MINUTE) + answer(NOW - 49 * MINUTE, 2);
+	const second = first + answer(NOW - 35 * MINUTE, 3);
+	put(chatFile("a"), slot("a") + header("a") + first, NOW);
+	put(chatFile("b"), copyOf("a", "b", 40, second), NOW);
+	put(chatFile("c"), copyOf("b", "c", 30, second + answer(NOW - 20 * MINUTE, 4)), NOW);
+	await index.refresh(NOW);
+	assert.deepEqual(families(index), { a: ["c", "b", "a"] });
+	const session = index.sessions.get("a");
+	assert.deepEqual([session.id, session.file, session.title], ["a", chatFile("c"), "c"]);
+	assert.deepEqual(session.parts[2], { id: "a", file: chatFile("a") });
+	assert.deepEqual([session.lastAt, session.cost, costs(session).sort()], [NOW - 20 * MINUTE, 9, [2, 3, 4]]);
+
+	const restarted = new SessionIndex({ ompHome, cacheFile });
+	await restarted.refresh(NOW);
+	assert.deepEqual(restarted.sessions, index.sessions);
+
+	put(chatFile("other"), slot("Other") + header("other"), NOW);
+	assert.equal(await index.refresh(NOW), true);
+	assert.equal(index.sessions.get("a"), session, "an unchanged chat keeps its object");
+
+	const before = structuredClone(session);
+	add(chatFile("c"), answer(NOW, 1), NOW + MINUTE);
+	assert.equal(await index.refresh(NOW), true);
+	assert.deepEqual([index.sessions.get("a").lastAt, index.sessions.get("a").cost], [NOW, 10]);
+	assert.deepEqual(session, before, "a published record does not change");
+	assert.equal(await index.refresh(NOW), false);
+});
+
+test("a copy without a title shows the one its chat has", async (t) => {
+	const { index, chatFile } = setup(t);
+	const shared = answer(NOW - 50 * MINUTE, 1);
+	const untitled = { timestamp: stamp(NOW - 40 * MINUTE), title: undefined, parentSession: "a", continuationOf: "a" };
+	put(chatFile("a"), slot("Named later") + header("a") + shared, NOW);
+	put(chatFile("b"), slot("") + header("b", untitled) + shared + answer(NOW - 30 * MINUTE, 1), NOW);
+	await index.refresh(NOW);
+	assert.deepEqual([families(index), index.sessions.get("a").title], [{ a: ["b", "a"] }, "Named later"]);
+});
+
+test("a chat and its copy split only when both have turns the other lacks", async (t) => {
+	const { index, chatFile } = setup(t);
+	const old = answer(NOW - 50 * MINUTE, 1);
+	put(chatFile("a"), slot("a") + header("a") + old, NOW - 30 * MINUTE);
+	put(chatFile("b"), copyOf("a", "b", 30, old), NOW - 30 * MINUTE);
+	await index.refresh(NOW);
+	assert.deepEqual(families(index), { a: ["b", "a"] }, "omp resumes the later one of two equal files");
+
+	add(chatFile("a"), answer(NOW - 20 * MINUTE, 2), NOW - 20 * MINUTE);
+	assert.equal(await index.refresh(NOW), true);
+	assert.deepEqual(families(index), { a: ["a", "b"] });
+	assert.equal(index.sessions.get("a").file, chatFile("a"));
+
+	add(chatFile("b"), answer(NOW - 10 * MINUTE, 4), NOW - 10 * MINUTE);
+	assert.equal(await index.refresh(NOW), true);
+	assert.deepEqual(families(index), { a: ["a"], b: ["b"] });
+	assert.deepEqual([index.sessions.get("a").cost, index.sessions.get("b").cost], [3, 4]);
+});
+
+/** What a core that starts from the saved cache lists. */
+async function restarted({ ompHome, cacheFile }, now) {
+	const index = new SessionIndex({ ompHome, cacheFile });
+	await index.refresh(now);
+	return index.sessions;
+}
+
+test("a copy lacks what the original gained before the copy was made", async (t) => {
+	const shared = ask(NOW - 50 * MINUTE) + answer(NOW - 48 * MINUTE, 1);
+	const missed = ask(NOW - 30 * MINUTE) + answer(NOW - 28 * MINUTE, 1);
+	const prompt = ask(NOW - 20 * MINUTE - 300); // omp makes the copy right after it
+	const cases = [
+		["turns after the copy was made", shared + missed, shared + ask(NOW - 10 * MINUTE) + answer(NOW - 9 * MINUTE, 1), { a: ["a"], b: ["b"] }],
+		["a prompt that made the copy", shared + missed, shared + prompt + answer(NOW - 19 * MINUTE, 1), { a: ["a"], b: ["b"] }],
+		["such a prompt without an answer yet", shared + missed, shared + prompt, { a: ["a"], b: ["b"] }],
+		["no turns of its own", shared + missed, shared, { a: ["a", "b"] }],
+		["such a prompt in a copy that lacks nothing", shared, shared + prompt, { a: ["b", "a"] }],
+		["the same with its answer", shared, shared + prompt + answer(NOW - 19 * MINUTE, 1), { a: ["b", "a"] }],
+	];
+	for (const [name, original, copy, expected] of cases) {
+		const place = setup(t);
+		const { index, chatFile } = place;
+		put(chatFile("a"), slot("a") + header("a") + original, NOW);
+		put(chatFile("b"), copyOf("a", "b", 20, copy), NOW);
+		await index.refresh(NOW);
+		assert.deepEqual(families(index), expected, name);
+		for (const [id, [newest]] of Object.entries(expected)) assert.equal(index.sessions.get(id).file, chatFile(newest), name);
+		assert.deepEqual(await restarted(place, NOW), index.sessions, name);
+	}
+});
+
+test("a copy of a copy stands alone when the middle file gained turns that it lacks", async (t) => {
+	const { index, chatFile } = setup(t);
+	const first = answer(NOW - 50 * MINUTE, 1);
+	const second = first + answer(NOW - 35 * MINUTE, 1);
+	put(chatFile("a"), slot("a") + header("a") + first, NOW);
+	put(chatFile("b"), copyOf("a", "b", 40, second + answer(NOW - 25 * MINUTE, 1)), NOW);
+	put(chatFile("c"), copyOf("b", "c", 20, second + answer(NOW - 10 * MINUTE, 1)), NOW);
+	await index.refresh(NOW);
+	assert.deepEqual(families(index), { a: ["b", "a"], c: ["c"] });
+});
+
+test("a turn that reaches the original in a later pass parts it from its copy", async (t) => {
+	const place = setup(t);
+	const { index, chatFile } = place;
+	const shared = answer(NOW - 50 * MINUTE, 1);
+	put(chatFile("a"), slot("a") + header("a") + shared, NOW - 30 * MINUTE);
+	put(chatFile("b"), copyOf("a", "b", 20, shared + answer(NOW - 10 * MINUTE, 1)), NOW - 10 * MINUTE);
+	await index.refresh(NOW);
+	add(chatFile("b"), answer(NOW - 5 * MINUTE, 1), NOW - 5 * MINUTE);
+	await index.refresh(NOW);
+	assert.deepEqual(families(index), { a: ["b", "a"] }, "a longer copy still has all of the original");
+
+	add(chatFile("a"), answer(NOW - 21 * MINUTE, 1), NOW);
+	assert.equal(await index.refresh(NOW + 10 * MINUTE), true);
+	assert.deepEqual(families(index), { a: ["a"], b: ["b"] });
+	assert.equal(index.sessions.get("a").file, chatFile("a"));
+	assert.deepEqual(await restarted(place, NOW + 10 * MINUTE), index.sessions);
+});
+
+test("an old copy is read from its start, where the turns it took over stand", async (t) => {
+	const { index, chatFile } = setup(t);
+	const shared = answer(NOW - 41 * DAY, 1);
+	const filler = line({ type: "custom", data: "x".repeat(200_000) });
+	put(chatFile("a"), slot("a") + header("a") + shared, NOW - 41 * DAY);
+	put(chatFile("b"), copyOf("a", "b", 40 * 1440, shared + filler + answer(NOW - 39 * DAY, 1)), NOW - 39 * DAY);
+	await index.refresh(NOW);
+	assert.deepEqual(families(index), { a: ["b", "a"] });
+});
+
+test("of two copies with own turns one gets its own row, an unused one does not", async (t) => {
+	const { index, chatFile } = setup(t);
+	const old = answer(NOW - 50 * MINUTE, 1);
+	put(chatFile("a"), slot("a") + header("a") + old, NOW);
+	put(chatFile("b"), copyOf("a", "b", 40, old + answer(NOW - 9 * MINUTE, 1)), NOW);
+	put(chatFile("c"), copyOf("a", "c", 30, old + answer(NOW - 8 * MINUTE, 1)), NOW);
+	put(chatFile("d"), copyOf("a", "d", 20, old), NOW);
+	await index.refresh(NOW);
+	assert.deepEqual(families(index), { a: ["b", "d", "a"], c: ["c"] });
+});
+
+test("copies keep the id of a first file that is gone, unless another chat has it", async (t) => {
+	const { index, chatFile } = setup(t);
+	const old = answer(NOW - 50 * MINUTE, 1);
+	put(chatFile("a"), slot("a") + header("a") + old, NOW);
+	put(chatFile("b"), copyOf("a", "b", 40, old), NOW);
+	put(chatFile("c"), copyOf("a", "c", 30, old + answer(NOW - 9 * MINUTE, 1)), NOW);
+	await index.refresh(NOW);
+	assert.deepEqual(families(index), { a: ["c", "b", "a"] });
+	rmSync(chatFile("a"));
+	assert.equal(await index.refresh(NOW), true);
+	assert.deepEqual(families(index), { a: ["c", "b"] });
+	rmSync(chatFile("c"));
+	assert.equal(await index.refresh(NOW), true);
+	assert.deepEqual([families(index), index.sessions.get("a").file], [{ a: ["b"] }, chatFile("b")]);
+
+	put(chatFile("a", "profiles/team/agent"), slot("Another") + header("a"), NOW);
+	await index.refresh(NOW);
+	assert.deepEqual(families(index), { a: ["a"], b: ["b"] });
+	assert.equal(index.sessions.get("a").prof, "team");
+});
+
+test("copies of a lost file stay apart when each has turns the other lacks", async (t) => {
+	const { index, chatFile } = setup(t);
+	const old = answer(NOW - 50 * MINUTE, 1);
+	put(chatFile("b"), copyOf("a", "b", 40, old + answer(NOW - 9 * MINUTE, 1)), NOW);
+	put(chatFile("c"), copyOf("a", "c", 20, old + answer(NOW - 30 * MINUTE, 1)), NOW);
+	await index.refresh(NOW);
+	assert.deepEqual(families(index), { a: ["c"], b: ["b"] });
+});
+
+test("files that continue each other or themselves are chats of their own", async (t) => {
+	const { index, chatFile } = setup(t);
+	for (const [id, old] of [["a", "b"], ["b", "a"], ["c", "c"]]) put(chatFile(id), copyOf(old, id, 30, answer(NOW, 1)), NOW);
+	await index.refresh(NOW);
+	assert.deepEqual(families(index), { a: ["a"], b: ["b"], c: ["c"] });
+});
+
+test("only a fitting id of a file in the same folder joins two files", async (t) => {
+	const { ompHome, index, chatFile } = setup(t);
+	put(chatFile("a"), slot("a") + header("a"), NOW);
+	put(chatFile("7"), slot("7") + header("7"), NOW);
+	put(chatFile("b"), slot("b") + header("b", { continuationOf: 7 }), NOW);
+	put(chatFile("c"), slot("c") + header("c", { continuationOf: "x/../a" }), NOW);
+	put(join(ompHome, "agent", "sessions", "-other", "2026-12-20_d.jsonl"), copyOf("a", "d", 30, ""), NOW);
+	put(chatFile("e", "profiles/team/agent"), copyOf("a", "e", 30, ""), NOW);
+	await index.refresh(NOW);
+	assert.deepEqual(families(index), { 7: ["7"], a: ["a"], b: ["b"], c: ["c"], d: ["d"], e: ["e"] });
+});
+
+test("a copy of a chat whose cost is unknown does not pass its own cost off as the whole", async (t) => {
+	const { index, chatFile } = setup(t);
+	const old = answer(NOW - 40 * DAY, 9);
+	put(chatFile("a"), slot("a") + header("a") + old, NOW - 39 * DAY);
+	put(chatFile("b"), copyOf("a", "b", 10, old + answer(NOW - 5 * MINUTE, 1)), NOW);
+	await index.refresh(NOW);
+	assert.deepEqual(families(index), { a: ["b", "a"] });
+	assert.deepEqual([index.sessions.get("a").cost, costs(index.sessions.get("a"))], [undefined, [1]]);
 });
 
 test("drops a chat whose file is gone and skips files that are not chats", async (t) => {

@@ -119,6 +119,7 @@ only in Pinned. Every effect can be turned off under Sidebar settings › Effect
 | --- | --- |
 | `core` | Node: reads omp's files, keeps the state, builds the model |
 | `window.luau` | Tern's window: tabs, agents, settings, shortcuts |
+| `host.luau` | Tern's session daemon: remembers which chat each pane runs, for the next restart |
 | `ui`, `styles` | the sidebar itself |
 | `locales` | its texts, one file per language |
 | `omp` | omp: the extension and its installer |

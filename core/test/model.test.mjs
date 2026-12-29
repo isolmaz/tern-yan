@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { buildModel, currentAccounts, prose, survey } from "../model.mjs";
+import { buildModel, chatOfFile, currentAccounts, prose, survey } from "../model.mjs";
 import { freshState } from "../store.mjs";
 
 const NOW = Date.UTC(2026, 0, 10, 12);
@@ -10,7 +10,10 @@ const ORBIT = "C:\\projects\\orbit";
 const PID = "c:\\projects\\orbit";
 const CLAUDE = "anthropic:1a2b3c4d";
 
-/** Input of `buildModel` from short chat specs; `tab` opens a chat, `agent` is Tern's state for it. */
+/**
+ * Input of `buildModel` from short chat specs; `tab` opens a chat, `agent` is Tern's state for it. `parts` are the ids of
+ * its files, newest first, and `runs` is the one omp has open. A chat in two tabs is listed once for each.
+ */
 function world({ chats = [], terms = [], opts = {}, state = {}, kinds = {}, focused = null, ...rest } = {}) {
   const sessions = new Map();
   const lives = new Map();
@@ -18,10 +21,13 @@ function world({ chats = [], terms = [], opts = {}, state = {}, kinds = {}, focu
   const paces = new Map();
   const tabs = [];
   const agents = [];
-  for (const { id, cwd = ORBIT, prof = "work", title = id, ago = 0, tab, agent = "idle", live, use, pace = use, cost = use, ...look } of chats) {
-    const file = `C:\\omp\\${prof}\\${id}.jsonl`;
-    sessions.set(id, { id, file, prof, cwd, title, lastAt: NOW - ago * MINUTE, spend: [] });
-    if (live) lives.set(id, { v: 1, id, file, pid: 1, at: NOW, turn: "idle", subs: 0, bg: [], ...live });
+  for (const {
+    id, parts = [id], runs = parts[0], cwd = ORBIT, prof = "work", title = id, ago = 0, tab, agent = "idle", live, use, pace = use, cost = use, ...look
+  } of chats) {
+    const files = parts.map((part) => ({ id: part, file: `C:\\omp\\${prof}\\${part}.jsonl` }));
+    const { file } = files.find((part) => part.id === runs);
+    sessions.set(id, { id, file: files[0].file, parts: files, prof, cwd, title, lastAt: NOW - ago * MINUTE, spend: [] });
+    if (live) lives.set(runs, { v: 1, id: runs, file, pid: 1, at: NOW, turn: "idle", subs: 0, bg: [], ...live });
     if (cost) spend.set(id, use === undefined ? { acct: CLAUDE, cost } : { acct: CLAUDE, cost, use });
     if (pace !== undefined) paces.set(id, { acct: CLAUDE, use: pace });
     if (!tab) continue;
@@ -354,6 +360,50 @@ test("terminals sit under the project that holds their folder", () => {
   assert.equal(m.chats["tab:6"].title, "logs");
   assert.equal(m.sel, "tab:6");
   assert.deepEqual(model({ chats: [{ id: "a" }], terms, opts: { terms: false } }).loose.ids, []);
+});
+
+test("with plain terminals hidden, the tab of an agent without a chat still has a row", () => {
+  const input = world({ terms: [{ id: 5, title: "sh" }, { id: 6, title: "remote omp", remote: true }, { id: 7, title: "left" }], opts: { terms: false } });
+  input.win.agents.push({ pane: 6, tab: 6, state: "waiting_input" }, { pane: 7, tab: 7, state: "exited" });
+  assert.deepEqual(buildModel(input).loose.ids, ["tab:6"]);
+});
+
+test("a chat in several tabs has the one in front, else the one with its newest file; the others stay as terminals", () => {
+  const spec = (...runs) => runs.map((part, i) => ({ id: "a", parts: ["c", "b", "a"], runs: part, tab: i + 1 }));
+  const places = (chats, more) => {
+    const m = model({ chats, ...more });
+    return [m.chats.a.tab, project(m).ids.filter((id) => id !== "a").sort()];
+  };
+  assert.deepEqual(places(spec("a", "c", "b")), [2, ["tab:1", "tab:3"]]);
+  assert.deepEqual(places(spec("a", "c", "b"), { focused: 3 }), [3, ["tab:1", "tab:2"]]);
+  assert.deepEqual(places(spec("a", "b")), [1, ["tab:2"]]);
+  const hidden = { terms: [{ id: 9, title: "sh", cwd: ORBIT }], opts: { terms: false } };
+  assert.deepEqual(places(spec("a", "c"), hidden), [2, ["tab:1"]], "it can still be closed when plain terminals are hidden");
+});
+
+test("a chat shows what the omp in its tab reports, not another one that has a copy open", () => {
+  const chat = { id: "a", parts: ["c", "a"], tab: 1 };
+  const chats = [{ ...chat, runs: "a", tab: undefined, live: { ask: "Asked elsewhere" } }, { ...chat, live: { ask: "Asked here" } }];
+  assert.deepEqual(model({ chats }).chats.a.line, { k: "ask", s: "Asked here" });
+  assert.equal(model({ chats: [chats[0], chat] }).chats.a.st, "idle");
+});
+
+test("a heartbeat belongs to the chat of its file when two profiles hold the same ids", () => {
+  const parts = ["c", "a"];
+  const { rows } = survey(world({ chats: [{ id: "a", parts, tab: 1, live: { ask: "Which one?" } }, { id: "c", parts, prof: "team" }] }));
+  assert.deepEqual([rows.get("a").st, rows.get("c").st, rows.get("c").elsewhere], ["wait", "closed", false]);
+});
+
+test("a chat runs elsewhere when any of its files has a fresh heartbeat but no tab", () => {
+  const elsewhere = (runs, at) => survey(world({ chats: [{ id: "a", parts: ["c", "b", "a"], runs, live: { at } }] })).rows.get("a").elsewhere;
+  assert.deepEqual(["a", "b", "c"].map((runs) => elsewhere(runs, NOW)), [true, true, true]);
+  assert.equal(elsewhere("b", NOW - 90_001), false);
+});
+
+test("a file is known by the id in its name when the list has it elsewhere", () => {
+  const copy = "11111111-2222-4333-8444-555555555555";
+  const input = world({ chats: [{ id: "a", parts: [copy, "a"] }] });
+  assert.equal(chatOfFile(`C:\\moved\\2026-01-10T12-00-00-000Z_${copy}.jsonl`, input), "a");
 });
 
 test("a chat omp has not written yet already has its row", () => {

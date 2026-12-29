@@ -1,11 +1,13 @@
-import { chatOfFile, numbered, openChats, survey, tabOrder } from "./model.mjs";
+import { chatOfFile, numbered, openChats, partIds, survey, tabOrder } from "./model.mjs";
 import { isOption, OPTS } from "./store.mjs";
 
 const MINUTE = 60_000;
 /** How long a color, name or lock set here outranks what Tern still reports. */
 const OVERLAY_KEPT = 3000;
-/** How long a resumed chat counts as open in its new tab before omp reports there. */
+/** How long a resumed chat counts as open in its new tab unless an omp is still loading there. */
 const OPENING_KEPT = 30_000;
+/** How long an agent there that names no file can be that omp. */
+const LOADING_KEPT = 5 * MINUTE;
 /** Two windows hear of the same finish at slightly different moments. */
 const SAME_FINISH = 1000;
 /** Two reports of one limit window can differ by a little; real windows start hours apart. */
@@ -377,9 +379,11 @@ export function onLive(state, before, input) {
       next = put(next, "opened", id, now);
       if (next.finish[id]) next = put(next, "finish", id);
     }
-    for (const id of was.keys()) {
+    // A chat that is not listed yet can be a copy of the one its tab had, which then is still open.
+    const unlisted = new Set([...open].filter(([id]) => !input.sessions.has(id)).map(([, { tab }]) => tab));
+    for (const [id, { tab }] of was) {
       if (open.has(id)) continue;
-      if (next.opened[id]) next = put(next, "opened", id);
+      if (next.opened[id] && !unlisted.has(tab)) next = put(next, "opened", id);
       if (next.finish[id]) next = put(next, "finish", id);
     }
     const tabs = new Set(win.tabs.map((tab) => tab.id));
@@ -408,6 +412,12 @@ export function settle(state, view, { now, win, sessions, lives }) {
     else if (row?.open && nap.held && row.st !== "wait") next = put(next, "snooze", id, { until: nap.until });
   }
   for (const [id, name] of Object.entries(state.names)) if (sessions.get(id)?.title === name) next = put(next, "names", id);
+  // A copy counts as a chat of its own until it is listed, so its tab may have been noted under its own id.
+  const chats = partIds(sessions);
+  for (const [id, at] of Object.entries(state.opened)) {
+    const chat = chats.get(id);
+    if (chat) next = put(put(next, "opened", id), "opened", chat, Math.max(at, next.opened[chat] ?? 0));
+  }
 
   const tabs = Object.entries(state.view.tabs).filter(([id, { at, ...set }]) => {
     const real = win?.tabs.find((tab) => String(tab.id) === id);
@@ -415,7 +425,13 @@ export function settle(state, view, { now, win, sessions, lives }) {
   });
   if (tabs.length < Object.keys(state.view.tabs).length) next = peek(next, { tabs: Object.fromEntries(tabs) });
   const running = openChats({ sessions, lives, win });
-  const opening = Object.entries(state.view.opening).filter(([id, { at }]) => now - at < OPENING_KEPT && !running.has(id));
+  const opening = Object.entries(state.view.opening).filter(([id, { at, tab }]) => {
+    // Before Tern answers, the claim has no tab. A parked agent has none either.
+    const agents = tab === undefined ? [] : (win?.agents ?? []).filter((agent) => agent.tab === tab);
+    if (running.has(id) || agents.some(({ file }) => file && sessions.has(chatOfFile(file, { sessions, lives })))) return false;
+    const loading = agents.some((agent) => !agent.file && agent.state !== "exited");
+    return now - at < (loading ? LOADING_KEPT : OPENING_KEPT);
+  });
   if (opening.length < Object.keys(state.view.opening).length) next = peek(next, { opening: Object.fromEntries(opening) });
   return next;
 }

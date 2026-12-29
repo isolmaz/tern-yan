@@ -7,7 +7,7 @@ import { setTimeout as pause } from "node:timers/promises";
 import { modelInfo } from "./catalog.mjs";
 import { adoptProjects, onAnswer, onFinished, onLive, onShared, reduce, settle, warnings } from "./actions.mjs";
 import { attribute, paces, readAccounts } from "./limits.mjs";
-import { buildModel, currentAccounts, prose, survey } from "./model.mjs";
+import { buildModel, currentAccounts, heartbeats, partIds, prose, survey } from "./model.mjs";
 import { folderKind, profileRoots, projectId, readPeek, SessionIndex } from "./sessions.mjs";
 import { Store, writeAtomic } from "./store.mjs";
 
@@ -61,7 +61,12 @@ let untold = false; // the last write failed, which is reported once
 /** Tells the omp part which chats and projects go on by themselves after a limit; it acts on this without a running core too. */
 function tellResumes() {
   const { state } = input;
-  const text = JSON.stringify({ v: 1, on: state.opts.resume, own: state.resumes });
+  const own = { ...state.resumes };
+  // omp looks its choice up by its own id, which is that of a copy when it runs one.
+  for (const [part, id] of partIds(input.sessions)) own[part] = state.resumes[id];
+  // An id that is a chat of its own as well, in another profile, takes this choice only without one of its own.
+  for (const { id, parts } of input.sessions.values()) own[parts[0].id] ??= state.resumes[id];
+  const text = JSON.stringify({ v: 1, on: state.opts.resume, own });
   if (text === told) return;
   // Settings that cannot be read yet are no choice of the user, and another window may just have saved a newer one.
   if (!store.sync()) {
@@ -96,6 +101,7 @@ function publish() {
     view = survey(input);
   }
   if (input.status === "ready") tellResumes();
+  seekFiles();
   const model = buildModel(input, view);
   const body = JSON.stringify(model);
   if (body === sent) return;
@@ -149,19 +155,24 @@ function commit({ state, effects = [] }) {
   schedule();
 }
 
+/** Renames the file omp resumes next, and every copy of the chat that an omp runs now. */
 function queueRename(id, rename) {
+  const running = (heartbeats(input).get(id) ?? []).map((live) => live.id);
   try {
-    writeAtomic(join(bridge, "cmd", `${id}.json`), JSON.stringify({ v: 1, rename }));
+    for (const part of new Set([input.sessions.get(id)?.parts[0].id ?? id, ...running])) {
+      writeAtomic(join(bridge, "cmd", `${part}.json`), JSON.stringify({ v: 1, rename }));
+    }
   } catch (error) {
     complain("could not queue a rename", error);
   }
 }
 
-/** Passes the user's yes or no on to the chat's omp. `gate` is the request that the card showed. */
+/** Passes the user's yes or no on to the omp whose request, `gate`, the card showed. */
 function answer(id, gate, yes) {
-  if (input.lives.get(id)?.gate?.id !== gate) return;
+  const live = survey(input).rows.get(id)?.live;
+  if (live?.gate?.id !== gate) return;
   try {
-    writeAtomic(join(bridge, "cmd", `${id}.answer.json`), JSON.stringify({ v: 1, gate, yes: yes === "1" }));
+    writeAtomic(join(bridge, "cmd", `${live.id}.answer.json`), JSON.stringify({ v: 1, gate, yes: yes === "1" }));
   } catch (error) {
     complain("could not pass an answer on", error);
   }
@@ -239,6 +250,21 @@ async function refreshSessions(fresh = false) {
   } finally {
     refreshing = false;
   }
+}
+
+const sought = new Set(); // files of agents that are in the list, or that one pass has looked for
+
+/** Brings a chat that omp has just written into the list at once: until then a copy counts as a chat of its own. */
+function seekFiles() {
+  if (input.status !== "ready") return; // the first pass is still reading
+  let missing = false;
+  for (const { file } of input.win?.agents ?? []) {
+    // omp names a file before it writes it, and one that is not there yet is no reason for a pass.
+    if (!file || sought.has(file) || !existsSync(file)) continue;
+    sought.add(file);
+    missing ||= !Array.from(input.sessions.values()).some(({ parts }) => parts.some((part) => part.file === file));
+  }
+  if (missing) refreshSessions(true);
 }
 
 function weigh() {
@@ -399,6 +425,7 @@ function start(data) {
   setInterval(() => {
     watchLives();
     readLives();
+    seekFiles();
     store.sync();
   }, LIVES_EVERY);
   setInterval(schedule, AGES_EVERY);

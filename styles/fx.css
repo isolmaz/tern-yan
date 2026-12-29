@@ -409,6 +409,11 @@
 	vertical-align: 1.5px;
 }
 
+/* The hourglass has this much air inside its picture. */
+.oc-where + .oc-says > .oc-ags {
+	margin-inline-start: 2px;
+}
+
 .oc-says > .oc-hg {
 	display: inline-block;
 	width: 11px;

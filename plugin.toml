@@ -3,6 +3,7 @@ id = "yan"
 name = "Yan"
 version = "0.1.0"
 description = "omp chats by project in Tern's side column: live status, pins, limits and effects."
+host = "host.luau"
 window = "window.luau"
 styles = ["styles/chrome.css"]
 
