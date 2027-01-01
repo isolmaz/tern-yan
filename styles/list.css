@@ -834,6 +834,7 @@
 	animation:
 		oc-then linear both paused,
 		oc-now linear both !important;
+	animation-timeline: scroll(); /* a row with `oc-born` has another one */
 }
 
 @keyframes oc-then {

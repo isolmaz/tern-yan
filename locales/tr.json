@@ -230,7 +230,7 @@
 		"menu.opt.bg.text": "omp bir komutu beklerken kum saati görünür.",
 		"menu.opt.confirm": "Bitmemiş işi olan sekmeyi kapatırken sor",
 		"menu.opt.wake": "Ertelenen soru sorarsa erken getir",
-		"menu.opt.newTab": "Yeni sekmede proje ve profil sor",
+		"menu.opt.newTab": "Yeni sekmede projeyi ve profili sor",
 		"menu.opt.warn": "Limit {p} olunca uyar",
 		"menu.opt.warn.text": "Her limit penceresinde bir kez.",
 		"menu.opt.noticeAt": "Bildirimlerin yeri",

@@ -903,19 +903,29 @@ local COMMANDS = {
 }
 
 -- Asks in Tern's own picker where a new tab's chat goes. Typing filters on `label` alone, so that has the profile too.
--- The last row is Tern's new tab: cx:command does not come back here.
+-- One row is Tern's new tab: cx:command does not come back here.
 local function askTab(cx: WindowCx): boolean
 	local m = model
-	if not (child and m and m.status == "ready" and m.opts.newTab) then
+	if fresh or not (mounted and child and m and m.status == "ready" and m.opts.newTab) then
+		return false
+	elseif lowerPref(cx, "tabs") ~= "vertical" or cx.hosts:current().kind ~= "local" then
 		return false
 	end
 	local chat = m.sel and m.chats[m.sel]
 	local here = chat and chat.p or ""
-	local places = {}
+	local none = { id = "", name = i18n.t("ui.list.noProject"), path = "~" }
+	-- From the chat itself: m.projects has no hidden ones.
+	local places = { if here == "" then none else { id = here, name = chat.pname } }
 	for _, project in m.projects do
-		table.insert(places, if project.id == here then 1 else #places + 1, project)
+		if project.id == here then
+			places[1] = project
+		else
+			table.insert(places, project)
+		end
 	end
-	table.insert(places, if here == "" then 1 else #places + 1, { id = "", name = i18n.t("ui.list.noProject"), path = "~" })
+	if here ~= "" then
+		table.insert(places, none)
+	end
 
 	local items, others = {}, {}
 	for _, profile in m.profiles do

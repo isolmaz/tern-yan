@@ -267,7 +267,7 @@ end
 local function advance(ui)
 	c.ui = ui
 	step += 1
-	if step == READY then
+	if step >= READY then
 		show()
 		return
 	end
@@ -291,7 +291,7 @@ return {
 	update = function(ui, model)
 		local before = c.m
 		take(ui, model)
-		if step == READY then
+		if step >= READY then
 			c.prev = before
 			show()
 		end

@@ -230,7 +230,7 @@
 		"menu.opt.bg.text": "O clepsidră apare cât omp așteaptă o comandă.",
 		"menu.opt.confirm": "Întreabă înainte de a închide o filă cu lucru neterminat",
 		"menu.opt.wake": "Readu o conversație amânată când întreabă ceva",
-		"menu.opt.newTab": "Întreabă de proiect și profil la o filă nouă",
+		"menu.opt.newTab": "Întreabă despre proiect și profil la o filă nouă",
 		"menu.opt.warn": "Avertizează la {p} dintr-o limită",
 		"menu.opt.warn.text": "O dată pentru fiecare interval al limitei.",
 		"menu.opt.noticeAt": "Locul notificărilor",

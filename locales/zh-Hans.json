@@ -230,7 +230,7 @@
 		"menu.opt.bg.text": "omp 等待命令时显示沙漏。",
 		"menu.opt.confirm": "关闭有未完成工作的标签页前询问",
 		"menu.opt.wake": "暂停提醒的聊天提问时恢复显示",
-		"menu.opt.newTab": "新建标签页时询问项目和配置",
+		"menu.opt.newTab": "新建标签页时询问项目和配置文件",
 		"menu.opt.warn": "限额用到 {p} 时提醒",
 		"menu.opt.warn.text": "每个限额周期提醒一次。",
 		"menu.opt.noticeAt": "通知位置",

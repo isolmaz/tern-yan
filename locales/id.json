@@ -230,7 +230,7 @@
 		"menu.opt.bg.text": "Jam pasir muncul saat omp menunggu perintah.",
 		"menu.opt.confirm": "Tanya sebelum menutup tab yang belum selesai",
 		"menu.opt.wake": "Munculkan chat yang ditunda saat ia bertanya",
-		"menu.opt.newTab": "Tanya proyek dan profil saat membuka tab baru",
+		"menu.opt.newTab": "Tanyakan proyek dan profil saat membuka tab baru",
 		"menu.opt.warn": "Peringatkan pada {p} batas",
 		"menu.opt.warn.text": "Sekali untuk tiap periode batas.",
 		"menu.opt.noticeAt": "Letak notifikasi",
