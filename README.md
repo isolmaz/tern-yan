@@ -61,7 +61,8 @@ command.
 - Tern's **New tab** (Ctrl+Shift+T, ⌘T on a Mac) asks for the project and profile of a new chat: Enter takes the project on
   screen and the default profile, typing finds a project or profile. **Another kind…** is Tern's own new tab; with
   **Ask every time** in Tern's Settings › General › Tabs and splits, that lists the terminal, browser, git and all other
-  blocks. **Sidebar settings › Status › Ask for the project and profile on a new tab** turns the question off.
+  blocks. It asks only while the chat list is shown and the window is on this machine. **Sidebar settings › Status › Ask
+  for the project and profile on a new tab** turns the question off.
 - Drag chats and projects to reorder them, and the lines between sections to resize them.
 - Right-click a chat or a project for its menu.
 - Rest the pointer on a chat for its card: what it is doing, the last answer, how full its memory is, cost and model. The
