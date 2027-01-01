@@ -363,7 +363,10 @@ function KINDS.chat(list, s)
 	end
 	if open then
 		line(list)
-		item(list, "tab", "plus", c.m.words.labels.new_tab, { hint = chord(c, "tab"), run = pick(c, "tab", id, "new") })
+		item(list, "tab", "plus", c.m.words.labels.new_tab, {
+			hint = if c.m.opts.newTab then nil else chord(c, "tab"), -- the keys ask first, this row does not
+			run = pick(c, "tab", id, "new"),
+		})
 		item(list, "move", "arrow-right", c.t("menu.move"), { sub = "move" })
 		if chat.locked then
 			item(list, "lock", "lock-open", c.t("menu.unlock"), { run = pick(c, "lock", id, 0) })

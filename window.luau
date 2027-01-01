@@ -943,7 +943,7 @@ local function askTab(cx: WindowCx): boolean
 		end,
 	})
 	table.move(others, 1, #others, #items + 1, items)
-	cx:pick({ items = items, placeholder = title, icon = "plus" }):next(function(item, _, now)
+	cx:pick({ items = items, placeholder = title, icon = "plus", action = i18n.t("ui.menu.open") }):next(function(item, _, now)
 		if item then
 			item.run(now)
 		end
