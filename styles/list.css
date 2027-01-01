@@ -581,8 +581,11 @@
 	background: var(--fill-2);
 }
 
-.oc-row.oc-born {
-	animation: oc-born 0.2s var(--out);
+.oc-root:not(.oc-still) .oc-row.oc-born {
+	animation:
+		oc-then linear both,
+		oc-born 0.2s var(--out) !important;
+	animation-timeline: scroll(), auto;
 }
 
 @keyframes oc-born {
@@ -813,6 +816,43 @@
 	translate: var(--drag-x, 0) var(--drag-y, 0);
 	scale: 1.02;
 	transition: none;
+
+	--oc-lifted: 1;
+}
+
+/* A list scrolls its lifted row along, and --drag-y counts the pointer's way alone. Both animations follow the list's
+   scroll position, and do nothing until the row is lifted: `oc-now` adds it, `oc-then` stops at the press and takes
+   off what it was. 20000px only has to exceed any list. Needed without effects too, so they outrank `.oc-still`. */
+.oc-scroll .oc-row,
+.oc-scroll .oc-head {
+	animation: oc-then linear both !important;
+	animation-timeline: scroll();
+	animation-range: 0 20000px;
+}
+
+.oc-panes .oc-scroll :is(.oc-row, .oc-head):is(:active, .dragging) {
+	animation:
+		oc-then linear both paused,
+		oc-now linear both !important;
+}
+
+@keyframes oc-then {
+	from {
+		translate: var(--drag-x, 0) var(--drag-y, 0);
+	}
+	to {
+		translate: var(--drag-x, 0) calc(var(--drag-y, 0px) - 20000px * var(--oc-lifted, 0));
+	}
+}
+
+@keyframes oc-now {
+	from {
+		transform: translateY(0);
+	}
+	to {
+		/* Undoes the lifted row's scale. */
+		transform: translateY(calc(20000px / 1.02 * var(--oc-lifted, 0)));
+	}
 }
 
 .oc-row.dragging .oc-hv,

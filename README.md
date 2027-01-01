@@ -85,7 +85,8 @@ command.
 - **Ctrl+1** to **Ctrl+9** jump to your pinned chats and then to the open chats and terminals, counted from the top. Folded
   projects and sections do not count. The Shortcuts page of **Sidebar settings** turns this on: it writes the keys to
   Tern's own keyboard settings and leaves a key alone that you gave to something else.
-- The bell lists the chats that need you.
+- The bell lists the chats that need you: waiting for an answer, failed, or done and not seen yet. **Open** has the
+  running ones.
 - Tern's notices, its **Finished** banners and its cards for waiting agents stand at the foot of the column.
   **Sidebar settings › Status › Place of notices** puts them into another corner of the window. The light around them has
   the accent color you chose in Tern. In the column, a question of the only waiting chat shows once, on the card of the
