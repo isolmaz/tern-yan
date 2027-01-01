@@ -55,6 +55,11 @@
 	flex-direction: column;
 }
 
+/* Shown whole at start, not unit by unit. */
+.oc-wait {
+	visibility: hidden;
+}
+
 *,
 *::before,
 *::after {

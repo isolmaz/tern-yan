@@ -7,7 +7,7 @@ const SEARCH_CAP = 60;
 const LINE_CAP = 160;
 const HEAT = { early: [5, 15, 30], normal: [10, 25, 45], late: [20, 40, 60] };
 const COLD = { early: [30, 120, 480], normal: [60, 360, 1440], late: [180, 720, 2880] };
-const ATTENTION = ["wait", "err", "done", "work", "bg"];
+const ATTENTION = ["wait", "err", "done"];
 const ACCOUNT = ["id", "name", "kind", "pct", "reset", "week", "eta", "unused", "seen", "level", "profiles"];
 
 const collators = new Map(); // Tern's language -> its alphabet

@@ -9,7 +9,7 @@ const LOCK_TRIES = 250;
 export const OPTS = {
   dense: false, age: true, icons: false, tag: "diff", ask: true, subs: true, colors: true,
   limit: 5, chatSort: "recent", projSort: "manual",
-  terms: true, gone: true, bg: true, confirm: true, wake: true, native: false,
+  terms: true, gone: true, bg: true, confirm: true, wake: true, newTab: true, native: false,
   fxAll: true, fxState: true, fxColor: true, fire: true, fireProj: true, fireBy: "pace", fireAt: "normal",
   ice: true, iceAt: "normal", warn: true, noticeAt: "bl", resume: false,
   peek: true, peekMore: false, peekSays: true, peekFx: "full", peekAt: "normal",

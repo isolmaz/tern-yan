@@ -86,6 +86,8 @@ html.tabs-v:is(.lay-studio, .lay-rail, .lay-float)
 	height: 52px;
 	/* Narrower in a column of 300px or less; foot.css leaves the same room at the same widths. */
 	--oc-bt: clamp(26px, calc((var(--vt-w) - 300px) * 99), 32px);
+	/* Worked out here: Tern sets --vt-w to 0 on everything inside. */
+	--oc-gear: clamp(0px, calc((var(--vt-w) - 250px) * 99), var(--oc-bt));
 	padding: 0 clamp(36px, calc((var(--vt-w) - 300px) * 99), 40px) 0 12px;
 	flex-direction: row;
 	align-items: center;
@@ -175,7 +177,7 @@ html.tabs-v:is(.lay-studio, .lay-rail, .lay-float)
 	/* Leaves its room to the profile name in a column of 250px or less; the menu always has Tern settings. */
 	.tb-set {
 		order: 4;
-		width: clamp(0px, calc((var(--vt-w) - 250px) * 99), var(--oc-bt));
+		width: var(--oc-gear);
 		overflow: hidden;
 	}
 

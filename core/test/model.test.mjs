@@ -364,7 +364,7 @@ test("attention groups what needs the user; the need card skips the chat on scre
   assert.deepEqual(m.attention, {
     count: 3,
     groups: [
-      { st: "wait", ids: ["w1", "w2", "w3"] }, { st: "err", ids: ["e"] }, { st: "done", ids: ["d"] }, { st: "work", ids: ["k"] }, { st: "bg", ids: ["b"] },
+      { st: "wait", ids: ["w1", "w2", "w3"] }, { st: "err", ids: ["e"] }, { st: "done", ids: ["d"] },
     ],
   });
   assert.deepEqual([m.sel, m.need], ["w1", "w2"]);

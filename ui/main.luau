@@ -1,8 +1,10 @@
 local kit = tern.kit
 
--- Tern stops a call that takes 50 ms, compiling included, so the modules load one timer step at a time.
-local STEPS = { { "icons", "art" }, { "fx", "peek" }, { "foot", "card" }, { "list" } }
+-- Tern stops a call that takes 50 ms, compiling included, so at start one timer call loads one module or draws one more
+-- unit.
+local STEPS = { "icons", "art", "fx", "peek", "foot", "card", "list" }
 local UNITS = { "list", "card", "foot" }
+local READY = #STEPS + #UNITS
 
 -- Loaded when first opened.
 local LATER = {
@@ -32,6 +34,7 @@ local EMPTY = {
 		bg = true,
 		confirm = true,
 		wake = true,
+		newTab = true,
 		native = false,
 		fxAll = true,
 		fxState = true,
@@ -179,6 +182,9 @@ local function draw(root)
 	if m.words.rtl then
 		class ..= " oc-rtl"
 	end
+	if step < READY then
+		class ..= " oc-wait"
+	end
 	local shell = kit.el(root, "oc", "div", {
 		class = class,
 		role = "navigation",
@@ -187,10 +193,10 @@ local function draw(root)
 		keys = if s.dialog or s.menu or s.page or s.rename or s.find or s.bell then ESCAPE else nil,
 		on = { shortcut = back },
 	})
-	if step <= #STEPS then
-		return
-	end
-	for _, name in UNITS do
+	for i, name in UNITS do
+		if step < #STEPS + i then
+			return
+		end
 		loaded[name].render(c, shell)
 	end
 	for _, unit in LATER do
@@ -261,12 +267,15 @@ end
 local function advance(ui)
 	c.ui = ui
 	step += 1
-	if step > #STEPS then
+	if step >= READY then
 		show()
 		return
 	end
-	for _, name in STEPS[step] do
-		load(name)
+	if step <= #STEPS then
+		load(STEPS[step])
+	else
+		loaded.fx.changed(c)
+		render()
 	end
 	ui.after(1, advance)
 end
@@ -282,7 +291,7 @@ return {
 	update = function(ui, model)
 		local before = c.m
 		take(ui, model)
-		if step > #STEPS then
+		if step >= READY then
 			c.prev = before
 			show()
 		end
