@@ -228,6 +228,7 @@ function FILL.state(c, page)
 	switch(c, card, "bg", c.t("menu.opt.bg.text"))
 	switch(c, card, "confirm")
 	switch(c, card, "wake")
+	switch(c, card, "newTab")
 	switch(c, card, "warn", c.t("menu.opt.warn.text"), nil, { p = c.pct(90) })
 	choice(c, card, "noticeAt", nil, {
 		{ "bl", c.t("menu.corner.bl") },

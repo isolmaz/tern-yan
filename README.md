@@ -58,6 +58,10 @@ command.
 | <img src="assets/drag.gif" width="190" alt="A chat dragged into Pinned, then a project dragged to the top of the list"> | <img src="assets/search.gif" width="190" alt="Typing in the search box leaves one chat, a click opens it"> | <img src="assets/menu.gif" width="360" alt="The menu of a chat: rename, color, limits, pin, snooze, hide, move, lock and close"> |
 
 - **New chat** and the **+** on a project open a chat with the default profile. Click the profile name to choose it.
+- Tern's **New tab** (Ctrl+Shift+T, ⌘T on a Mac) asks for the project and profile of a new chat: Enter takes the project on
+  screen and the default profile, typing finds a project or profile. **Another kind…** is Tern's own new tab; with
+  **Ask every time** in Tern's Settings › General › Tabs and splits, that lists the terminal, browser, git and all other
+  blocks. **Sidebar settings › Status › Ask for the project and profile on a new tab** turns the question off.
 - Drag chats and projects to reorder them, and the lines between sections to resize them.
 - Right-click a chat or a project for its menu.
 - Rest the pointer on a chat for its card: what it is doing, the last answer, how full its memory is, cost and model. The

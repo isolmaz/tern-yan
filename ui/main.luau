@@ -32,6 +32,7 @@ local EMPTY = {
 		bg = true,
 		confirm = true,
 		wake = true,
+		newTab = true,
 		native = false,
 		fxAll = true,
 		fxState = true,

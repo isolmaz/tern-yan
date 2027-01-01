@@ -902,6 +902,55 @@ local COMMANDS = {
 	},
 }
 
+-- Asks in Tern's own picker where a new tab's chat goes. Typing filters on `label` alone, so that has the profile too.
+-- The last row is Tern's new tab: cx:command does not come back here.
+local function askTab(cx: WindowCx): boolean
+	local m = model
+	if not (child and m and m.status == "ready" and m.opts.newTab) then
+		return false
+	end
+	local chat = m.sel and m.chats[m.sel]
+	local here = chat and chat.p or ""
+	local places = {}
+	for _, project in m.projects do
+		table.insert(places, if project.id == here then 1 else #places + 1, project)
+	end
+	table.insert(places, if here == "" then 1 else #places + 1, { id = "", name = i18n.t("ui.list.noProject"), path = "~" })
+
+	local items, others = {}, {}
+	for _, profile in m.profiles do
+		local main = profile.id == m.profile
+		if main or profile.shown then
+			for _, place in places do
+				table.insert(if main then items else others, {
+					label = place.name .. " · " .. profile.id,
+					detail = place.path,
+					group = "omp · " .. profile.id,
+					icon = if place.id == "" then "home" else "folder",
+					current = main and place.id == here,
+					run = toCore("new", place.id, profile.id),
+				})
+			end
+		end
+	end
+	local title = words.labels.new_tab
+	table.insert(items, {
+		label = say("other_kind"),
+		group = title,
+		icon = "plus",
+		run = function(now: WindowCx)
+			now:command("new_tab")
+		end,
+	})
+	table.move(others, 1, #others, #items + 1, items)
+	cx:pick({ items = items, placeholder = title, icon = "plus" }):next(function(item, _, now)
+		if item then
+			item.run(now)
+		end
+	end)
+	return true
+end
+
 local function register()
 	for _, command in COMMANDS do
 		tern.command({
@@ -967,6 +1016,7 @@ tern.on("unload", function()
 	end
 end)
 
+tern.override("new_tab", askTab)
 register()
 readWords()
 showChats()
